@@ -30,7 +30,7 @@ jobs:
 
       - name: Add install notes
         shell: bash
-        run: cp .github/release/LISEZMOI.txt publish/LISEZMOI.txt
+        run: cp .github/zip-readme/LISEZMOI.txt publish/LISEZMOI.txt
 
       - name: Zip
         shell: pwsh
