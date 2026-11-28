@@ -1,0 +1,9 @@
+OSU SR (Windows 64 bits)
+
+1. Decompressez tout le zip dans un dossier (pas besoin d'installer .NET).
+2. Lancez "osu!.exe".
+3. Dans le menu principal : bouton "training", cochez les skillsets, puis jouez.
+   Le jeu utilise les beatmaps installees localement (ranked/approved/loved).
+
+Windows SmartScreen peut afficher un avertissement (application non signee) :
+"Informations complementaires" puis "Executer quand meme".
