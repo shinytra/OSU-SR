@@ -590,6 +590,14 @@ namespace osu.Game.OsuSR.Screens
             if (running || SelectedSkillsets.Length == 0)
                 return;
 
+            // Mods changed a moment ago are only applied to the search (and the index) after a delay: starting now must not use the old ones.
+            if (reindexSchedule is { Completed: false, Cancelled: false })
+            {
+                reindexSchedule.Cancel();
+                applyMods();
+                startIndexing();
+            }
+
             running = true;
             Volatile.Write(ref sessionRunning, true);
             results.Clear();
