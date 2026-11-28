@@ -1,0 +1,50 @@
+name: Release (Windows zip)
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to create or update (e.g. v0.1.0)"
+        required: true
+        default: "v0.1.0"
+
+permissions:
+  contents: write # to create the release and upload the zip
+
+jobs:
+  windows-zip:
+    name: Build Windows zip
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Install .NET 10.0.x
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Publish (self-contained, win-x64)
+        run: dotnet publish osu.Desktop/osu.Desktop.csproj -c Release -r win-x64 --self-contained true -o publish
+
+      - name: Add install notes
+        shell: bash
+        run: cp .github/release/LISEZMOI.txt publish/LISEZMOI.txt
+
+      - name: Zip
+        shell: pwsh
+        run: Compress-Archive -Path publish/* -DestinationPath OSU-SR-win-x64.zip
+
+      - name: Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+        run: |
+          notes="Zip Windows autonome (win-x64). Decompresser, lancer osu!.exe. Voir LISEZMOI.txt dans le zip."
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" OSU-SR-win-x64.zip --clobber
+          else
+            gh release create "$TAG" OSU-SR-win-x64.zip --target "$GITHUB_SHA" --title "OSU SR $TAG" --notes "$notes"
+          fi
