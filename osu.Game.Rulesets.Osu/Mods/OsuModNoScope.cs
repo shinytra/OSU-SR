@@ -10,6 +10,7 @@ using osu.Framework.Utils;
 using osu.Game.Beatmaps;
 using osu.Game.Rulesets.Mods;
 using osu.Game.Rulesets.Osu.Objects;
+using osu.Game.Rulesets.Osu.Objects.Drawables;
 using osu.Game.Rulesets.Osu.UI;
 using osu.Game.Rulesets.UI;
 using osu.Game.Utils;
@@ -22,7 +23,8 @@ namespace osu.Game.Rulesets.Osu.Mods
 
         public override Type[] IncompatibleMods => new[] { typeof(OsuModBloom) };
 
-        private PeriodTracker spinnerPeriods = null!;
+        // OSU SR: null in a series, whose shared beatmap is built as it is played and never goes through ApplyToBeatmap.
+        private PeriodTracker? spinnerPeriods;
 
         public override BindableInt HiddenComboCount { get; } = new BindableInt(10)
         {
@@ -40,7 +42,12 @@ namespace osu.Game.Rulesets.Osu.Mods
             var osuPlayfield = (OsuPlayfield)playfield;
             Debug.Assert(osuPlayfield.Cursor != null);
 
-            bool shouldAlwaysShowCursor = IsBreakTime.Value || spinnerPeriods.IsInAny(osuPlayfield.Clock.CurrentTime);
+            double time = osuPlayfield.Clock.CurrentTime;
+            bool inSpinner = spinnerPeriods?.IsInAny(time)
+                             // OSU SR: without the beatmap's spinners (series), the spinners being played are looked at instead.
+                             ?? osuPlayfield.HitObjectContainer.AliveObjects.OfType<DrawableSpinner>()
+                                            .Any(s => time >= s.HitObject.StartTime - TRANSITION_DURATION && time <= s.HitObject.EndTime);
+            bool shouldAlwaysShowCursor = IsBreakTime.Value || inSpinner;
             float targetAlpha = shouldAlwaysShowCursor ? 1 : ComboBasedAlpha;
             float currentAlpha = (float)Interpolation.Lerp(osuPlayfield.Cursor.Alpha, targetAlpha, Math.Clamp(osuPlayfield.Time.Elapsed / TRANSITION_DURATION, 0, 1));
 
