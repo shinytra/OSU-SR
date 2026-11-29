@@ -714,7 +714,7 @@ namespace osu.Game.Rulesets.Osu.Tests.OsuSR
         }
 
         [Test]
-        public void TestPartsArePlayedOnlyIfAllTheirSkillsetsArePicked()
+        public void TestPartsArePlayedForTheirDominantSkillset()
         {
             var mixed = new MapSegment
             {
@@ -725,17 +725,46 @@ namespace osu.Game.Rulesets.Osu.Tests.OsuSR
                 ObjectCount = 30,
                 Scores = new Dictionary<Skillset, double> { [Skillset.Jumps] = 1 },
                 Labels = new[] { Skillset.Jumps, Skillset.Streams },
+                Shares = new Dictionary<Skillset, double> { [Skillset.Jumps] = 0.6, [Skillset.Streams] = 0.4 },
+                LabelStars = new Dictionary<Skillset, double> { [Skillset.Jumps] = 6.5, [Skillset.Streams] = 6 },
             };
 
-            Assert.That(SkillsetCombinations.IsEligible(mixed, SkillsetCombinations.Allowed(new[] { Skillset.Jumps })), Is.False);
-            Assert.That(SkillsetCombinations.IsEligible(mixed, SkillsetCombinations.Allowed(new[] { Skillset.Jumps, Skillset.Streams })), Is.True);
+            // Jumps are the hardest: a jumps part (its streams are tolerated), not a streams one.
+            Assert.That(SkillsetCombinations.PlayableAs(mixed, new[] { Skillset.Jumps }), Is.EqualTo(Skillset.Jumps));
+            Assert.That(SkillsetCombinations.PlayableAs(mixed, new[] { Skillset.Streams }), Is.Null);
+            Assert.That(SkillsetCombinations.PlayableAs(mixed, new[] { Skillset.Jumps, Skillset.Streams }), Is.EqualTo(Skillset.Jumps));
 
-            // Spaced streams are streams: a jumps + spaced streams part is fine for jumps + streams.
-            Assert.That(SkillsetCombinations.IsEligible(mixed with { Labels = new[] { Skillset.Jumps, Skillset.Streams, Skillset.SpacedStreams } },
-                SkillsetCombinations.Allowed(new[] { Skillset.Jumps, Skillset.Streams })), Is.True);
+            // A part found for how it is read (reading...) isn't kept out by the skillsets of its notes.
+            Assert.That(SkillsetCombinations.PlayableAs(mixed with { Skillset = Skillset.Reading, Shares = new Dictionary<Skillset, double> { [Skillset.Reading] = 0.5 } },
+                new[] { Skillset.Reading }), Is.EqualTo(Skillset.Reading));
+        }
 
-            // A part found for how it is played (reading...) isn't kept out by the skillsets of its notes.
-            Assert.That(SkillsetCombinations.IsEligible(mixed with { Skillset = Skillset.Reading }, SkillsetCombinations.Allowed(new[] { Skillset.Reading })), Is.True);
+        [Test]
+        public void TestMinimumSharesAreTheFinderPurities()
+        {
+            // A part found for a skillset always has the share it needs to be played for it.
+            foreach (var skillset in Enum.GetValues<Skillset>())
+            {
+                double purity = SkillsetSegmentFinder.DefaultMinimumPurity(skillset);
+                double expected = SkillsetCombinations.PROPERTY_SKILLSETS.Contains(skillset) ? purity : Math.Min(SkillsetCombinations.DOMINANT_MIN_SHARE, purity);
+
+                Assert.That(SkillsetCombinations.MinimumShare(skillset), Is.EqualTo(expected), skillset.ToString());
+            }
+        }
+
+        [Test]
+        public void TestScarceSkillsetsKeepMorePartsPerMap()
+        {
+            // 100 s of 1/2 jumps at AR 8 (low AR all along) and 4 s breaks every 12 s: many separate parts of both skillsets.
+            var objects = new List<HitObject>();
+
+            for (int i = 0; i < 8; i++)
+                objects.AddRange(scattered(i * 16_000, 72, beat / 2));
+
+            var found = ((ISkillsetSegmentFinder)new SkillsetSegmentFinder { MinimumPurity = 0.3 }).FindSegments(createBeatmap(objects, approachRate: 8), new[] { Skillset.Jumps, Skillset.LowAr }, 3);
+
+            Assert.That(found[Skillset.Jumps].Count(s => !s.Mixed), Is.EqualTo(3));
+            Assert.That(found[Skillset.LowAr].Count(s => !s.Mixed), Is.EqualTo(3 + SkillsetCombinations.SCARCE_EXTRA_SEGMENTS));
         }
 
         [Test]

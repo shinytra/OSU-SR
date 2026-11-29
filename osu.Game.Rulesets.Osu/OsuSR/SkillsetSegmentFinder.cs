@@ -115,8 +115,9 @@ namespace osu.Game.Rulesets.Osu.OsuSR
         /// <summary>Share of a segment's notes a skillset needs to count as one of the segment's labels (see <see cref="MapSegment.Labels"/>).</summary>
         public double SignificantShare { get; init; } = 0.25;
 
+        // OSU SR: the scarce skillsets keep a few more parts per map than asked for (see SkillsetCombinations.SegmentsPerMap), here and in FindRefinedSegments.
         IReadOnlyList<MapSegment> ISkillsetSegmentFinder.FindSegments(IWorkingBeatmap beatmap, Skillset skillset, int maxSegments, CancellationToken cancellationToken)
-            => FindAllSegments(Analyse(beatmap, null, cancellationToken), skillset, maxSegments);
+            => FindAllSegments(Analyse(beatmap, null, cancellationToken), skillset, SkillsetCombinations.SegmentsPerMap(skillset, maxSegments));
 
         public IReadOnlyDictionary<Skillset, IReadOnlyList<MapSegment>> FindSegments(IWorkingBeatmap beatmap, IEnumerable<Skillset> skillsets, int maxSegments,
                                                                                      CancellationToken cancellationToken = default)
@@ -124,7 +125,7 @@ namespace osu.Game.Rulesets.Osu.OsuSR
             var profile = Analyse(beatmap, null, cancellationToken);
 
             return skillsets.Distinct()
-                            .Select(s => (Skillset: s, Segments: FindAllSegments(profile, s, maxSegments)))
+                            .Select(s => (Skillset: s, Segments: FindAllSegments(profile, s, SkillsetCombinations.SegmentsPerMap(s, maxSegments))))
                             .Where(r => r.Segments.Count > 0)
                             .ToDictionary(r => r.Skillset, r => r.Segments);
         }
@@ -164,7 +165,7 @@ namespace osu.Game.Rulesets.Osu.OsuSR
                                                                                             CancellationToken cancellationToken = default)
         {
             var profile = Analyse(beatmap, null, cancellationToken);
-            var found = skillsets.Distinct().ToDictionary(s => s, s => FindAllSegments(profile, s, maxSegments));
+            var found = skillsets.Distinct().ToDictionary(s => s, s => FindAllSegments(profile, s, SkillsetCombinations.SegmentsPerMap(s, maxSegments)));
             var all = found.Values.SelectMany(l => l).ToList();
             var refined = all.Count == 0 ? all : refineSegments(profile, beatmap, all, cancellationToken);
 
@@ -553,9 +554,11 @@ namespace osu.Game.Rulesets.Osu.OsuSR
             var own = segment.Long ? longSumsOf(profile) : sums[segment.Skillset];
 
             // A mixed segment only needs a combo's share of its skillset (it is below a regular segment's purity by definition).
+            // OSU SR: a part played for another skillset than the one it was found for (its dominant one) may be less pure than that skillset's own parts:
+            // it must not get less pure than it is.
             double minimumPurity = segment.Long ? longMinimumPurity
                 : segment.Mixed ? SkillsetCombinations.COMBO_MIN_SHARE
-                : minimumPurityFor(segment.Skillset);
+                : Math.Min(minimumPurityFor(segment.Skillset), own.Purity(first, last));
 
             // The skillsets that can't become a real part of the segment: extending must not add a skillset the player may not have picked.
             var foreign = SkillsetCombinations.LABEL_SKILLSETS.Where(l => !segment.Labels.Contains(l) && sums[l].Purity(first, last) < SignificantShare).ToList();

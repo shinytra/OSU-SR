@@ -20,9 +20,9 @@ namespace osu.Game.OsuSR
     }
 
     /// <summary>
-    /// How skillsets combine. A part can have several skillsets at once (see <see cref="MapSegment.Labels"/>);
-    /// a session plays a part only if all of the part's skillsets are among the ones the player picked.
-    /// With the combo mode, a part must also hold every picked skillset, at a similar (weighted) difficulty.
+    /// How skillsets combine. A part can have several skillsets at once (see <see cref="MapSegment.Labels"/>).
+    /// In the alternate mode, a part is played for the picked skillset that dominates it (see <see cref="PlayableAs"/>): weaker skillsets in it are tolerated.
+    /// With the combo mode, a part must hold every picked skillset, at a similar (weighted) difficulty, and nothing else.
     /// </summary>
     public static class SkillsetCombinations
     {
@@ -43,6 +43,13 @@ namespace osu.Game.OsuSR
         };
 
         /// <summary>
+        /// Skillsets that are a property of a whole part rather than a kind of note: how hard it is to read (low AR, overlaps).
+        /// Their notes are the very jumps, alt or bursts of the part, so they would always be "dominated" by those: they never compete with the note skillsets
+        /// for a part (see <see cref="Dominant"/>), and a part found for one of them is played for it whatever the stars of its notes.
+        /// </summary>
+        public static readonly IReadOnlyList<Skillset> PROPERTY_SKILLSETS = new[] { Skillset.LowAr, Skillset.Reading };
+
+        /// <summary>
         /// A skillset counts as one of a part's labels if its weighted stars are at least this share of the hardest label's
         /// (6★ next to 8★ is 0.75: it doesn't count). The combo mode uses the same ratio: alt at 5★ in a part of streams at 8★ is a streams part, not a combo.
         /// 0.85 is about the gap between two neighbouring star ratings that players feel as "the same level" (6.0 and 7.0 are not, 6.0 and 6.7 are).
@@ -55,13 +62,41 @@ namespace osu.Game.OsuSR
         public const double COMBO_MIN_SHARE = 0.30;
 
         /// <summary>
+        /// Share of a part's notes that the skillset it is played for must have, in the alternate mode: with less than 40 %, the part is mostly something else,
+        /// even when that skillset is its hardest (a few hard jumps in a part of easy streams). Skillsets whose notes are sprinkled among others by nature need less
+        /// (see <see cref="MinimumShare"/>).
+        /// </summary>
+        public const double DOMINANT_MIN_SHARE = 0.40;
+
+        /// <summary>
+        /// The share of a part's notes a skillset needs for a part found for another skillset to be played for it (alternate mode, see <see cref="PlayableAs"/>):
+        /// <see cref="DOMINANT_MIN_SHARE"/>, or less for the skillsets that are a few special notes among regular ones (finger control, tech, sliders),
+        /// which is what the finder asks of their own parts (SkillsetSegmentFinder.DefaultMinimumPurity, checked by a test). For the reading skillsets, their own minimum purity.
+        /// A part found for a skillset was already found with the purity it needs (with the player's adjustments): it is not checked again.
+        /// </summary>
+        public static double MinimumShare(Skillset skillset) => skillset switch
+        {
+            Skillset.FingerControl => 0.35,
+            Skillset.Tech => 0.30,
+            Skillset.Sliders => 0.25,
+            Skillset.LowAr => 0.7,
+            Skillset.Reading => 0.3,
+            _ => DOMINANT_MIN_SHARE,
+        };
+
+        /// <summary>
+        /// The skillset a skillset is a kind of, or itself: a spaced stream is a stream.
+        /// </summary>
+        public static Skillset ParentOf(Skillset skillset) => skillset == Skillset.SpacedStreams ? Skillset.Streams : skillset;
+
+        /// <summary>
         /// The skillsets a skillset belongs to, itself included: a spaced stream is a stream, so a spaced streams part is also a streams part.
         /// </summary>
-        public static IEnumerable<Skillset> FamilyOf(Skillset skillset) => skillset switch
+        public static IEnumerable<Skillset> FamilyOf(Skillset skillset)
         {
-            Skillset.Streams or Skillset.SpacedStreams => new[] { Skillset.Streams, Skillset.SpacedStreams },
-            _ => new[] { skillset },
-        };
+            var parent = ParentOf(skillset);
+            return MENU_ORDER.Where(s => ParentOf(s) == parent);
+        }
 
         /// <summary>
         /// The skillsets that parts may have: the picked ones, and the ones of the same family (a streams session plays spaced streams parts,
@@ -69,9 +104,102 @@ namespace osu.Game.OsuSR
         /// </summary>
         public static HashSet<Skillset> Allowed(IEnumerable<Skillset> picked) => picked.SelectMany(FamilyOf).ToHashSet();
 
-        /// <summary>Whether a part can be played when the player picked <paramref name="allowed"/> (see <see cref="Allowed"/>), in the alternate mode.</summary>
-        public static bool IsEligible(MapSegment segment, IReadOnlySet<Skillset> allowed)
-            => !LABEL_SKILLSETS.Contains(segment.Skillset) || segment.Labels.All(allowed.Contains);
+        /// <summary>Share (0 to 1) of a part's notes that are of a skillset. Parts made or changed by the player have no shares: their labels decide.</summary>
+        public static double ShareOf(MapSegment segment, Skillset skillset)
+        {
+            if (segment.Shares.TryGetValue(skillset, out double share))
+                return share;
+
+            if (skillset == segment.Skillset)
+                return segment.Purity;
+
+            return segment.Labels.Contains(skillset) ? 1 : 0;
+        }
+
+        /// <summary>
+        /// The label that dominates a part: its hardest label by weighted stars (see <see cref="MapSegment.LabelStars"/>), the skillset it was found for on a tie.
+        /// <see cref="PROPERTY_SKILLSETS"/> never dominate. Parts without stars per skillset (made by the player) are dominated by their own skillset, when it is a label.
+        /// A part without any label (no pattern is a real share of it) is its own skillset's, or nobody's for a reading skillset.
+        /// </summary>
+        public static Skillset? Dominant(MapSegment segment)
+        {
+            var labels = segment.Labels.Where(l => !PROPERTY_SKILLSETS.Contains(l)).ToList();
+
+            if (labels.Count == 0)
+                return PROPERTY_SKILLSETS.Contains(segment.Skillset) ? null : segment.Skillset;
+
+            if (segment.LabelStars == null)
+                return labels.Contains(segment.Skillset) ? segment.Skillset : labels[0];
+
+            return labels.OrderByDescending(l => segment.LabelStars.GetValueOrDefault(l)).ThenByDescending(l => l == segment.Skillset).First();
+        }
+
+        /// <summary>
+        /// Which of the picked skillsets a part is played for, in the alternate mode, or null if none (whatever skillset it was found for):
+        /// <list type="bullet">
+        /// <item>a part found for a reading skillset (<see cref="PROPERTY_SKILLSETS"/>) is played for it when it is picked;</item>
+        /// <item>otherwise, for the picked skillset that is its <see cref="Dominant"/> label, with at least its <see cref="MinimumShare"/> of the notes when the part was found
+        /// for another skillset. Other, weaker labels are tolerated (a jumps part with some finger control is a jumps part).</item>
+        /// <item>Families: a part dominated by spaced streams is a streams part too; a spaced streams part needs the spaced streams label, but may be dominated by streams.</item>
+        /// </list>
+        /// Mixed parts are for combos only.
+        /// </summary>
+        public static Skillset? PlayableAs(MapSegment segment, IReadOnlyCollection<Skillset> picked)
+        {
+            if (segment.Mixed || picked.Count == 0)
+                return null;
+
+            if (PROPERTY_SKILLSETS.Contains(segment.Skillset) && picked.Contains(segment.Skillset))
+                return segment.Skillset;
+
+            if (Dominant(segment) is not Skillset dominant)
+                return null;
+
+            foreach (var skillset in picked.OrderByDescending(s => s == dominant).ThenByDescending(s => s == segment.Skillset))
+            {
+                if (PROPERTY_SKILLSETS.Contains(skillset) || !FamilyOf(skillset).Contains(dominant))
+                    continue;
+
+                // A child skillset (spaced streams) needs its own label; the parent (streams) takes whatever of its family dominates.
+                bool labelled = skillset == dominant || segment.Labels.Contains(skillset) || skillset == ParentOf(dominant);
+
+                if (labelled && (skillset == segment.Skillset || ShareOf(segment, skillset) >= MinimumShare(skillset)))
+                    return skillset;
+            }
+
+            return null;
+        }
+
+        /// <summary>
+        /// A part as it is played for <paramref name="skillset"/> (see <see cref="PlayableAs"/>), which may not be the skillset it was found for:
+        /// its <see cref="MapSegment.Skillset"/> and <see cref="MapSegment.Purity"/> are that skillset's.
+        /// </summary>
+        public static MapSegment PlayedAs(MapSegment segment, Skillset skillset)
+        {
+            if (segment.Skillset == skillset)
+                return segment;
+
+            var scores = segment.Scores;
+
+            if (!scores.ContainsKey(skillset))
+                scores = new Dictionary<Skillset, double>(scores) { [skillset] = scores.Values.DefaultIfEmpty(0).Max() };
+
+            return segment with { Skillset = skillset, Purity = ShareOf(segment, skillset), Scores = scores };
+        }
+
+        /// <summary>
+        /// Skillsets that few maps have parts of: the finder keeps more parts of them per map (see <see cref="SegmentsPerMap"/>), so a session has more than a handful to pick from.
+        /// </summary>
+        public static readonly IReadOnlyList<Skillset> SCARCE_SKILLSETS = new[]
+        {
+            Skillset.SpacedStreams, Skillset.Alt, Skillset.Tech, Skillset.Sliders, Skillset.LowAr, Skillset.Reading,
+        };
+
+        /// <summary>How many more parts per map the <see cref="SCARCE_SKILLSETS"/> get. Each part of a map is analysed and rated, so this stays small.</summary>
+        public const int SCARCE_EXTRA_SEGMENTS = 2;
+
+        /// <summary>How many regular parts of a skillset the finder keeps per map, when <paramref name="common"/> is what the common skillsets get.</summary>
+        public static int SegmentsPerMap(Skillset skillset, int common) => SCARCE_SKILLSETS.Contains(skillset) && common < int.MaxValue - SCARCE_EXTRA_SEGMENTS ? common + SCARCE_EXTRA_SEGMENTS : common;
 
         /// <summary>
         /// Whether a part is a combo of the picked skillsets: all of them, nothing else, at a similar level.
