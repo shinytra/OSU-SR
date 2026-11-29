@@ -4,6 +4,8 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
 using System.Diagnostics;
 using System.Linq;
 using System.Threading;
@@ -26,6 +28,7 @@ using osu.Game.Graphics.Containers;
 using osu.Game.Graphics.Sprites;
 using osu.Game.Graphics.UserInterfaceV2;
 using osu.Game.Online.API;
+using osu.Game.OsuSR.Versus;
 using osu.Game.Overlays;
 using osu.Game.Overlays.Mods;
 using osu.Game.Overlays.Settings;
@@ -153,8 +156,30 @@ namespace osu.Game.OsuSR.Screens
         /// <summary>The mods picked with the standard mod selection (the same one as in the song select). Parts are found and rated with them, and played with them.</summary>
         public readonly Bindable<IReadOnlyList<Mod>> SelectedMods = new Bindable<IReadOnlyList<Mod>>(Array.Empty<Mod>());
 
-        /// <summary>The mods picked, as new instances (a mod is cloned for every use, as it holds its own settings).</summary>
-        private Mod[] playedMods => SelectedMods.Value.Select(m => m.DeepClone()).ToArray();
+        /// <summary>The mods picked, as new instances (a mod is cloned for every use, as it holds its own settings). In a versus game as guest, the host's mods.</summary>
+        private Mod[] playedMods => (versusMods ?? SelectedMods.Value).Select(m => m.DeepClone()).ToArray();
+
+        /// <summary>WIP: the versus (P2P) section of the setup.</summary>
+        public readonly BindableBool VersusEnabled = new BindableBool();
+
+        /// <summary>WIP: the host sends the maps the guest doesn't have, during the series.</summary>
+        public readonly BindableBool VersusSendMissingMaps = new BindableBool();
+
+        public readonly Bindable<string> VersusName = new Bindable<string>("Joueur");
+        public readonly Bindable<string> VersusAddress = new Bindable<string>(string.Empty);
+
+        private VersusSession? versus;
+        private VersusMapTransfer? versusTransfer;
+        private VersusConfig? versusConfig;
+        private Mod[]? versusMods;
+        private bool versusPlaying;
+        private long? versusLastScore;
+        private Action? pendingVersusStart;
+        private FillFlowContainer versusPanel = null!;
+        private OsuSpriteText versusStatusText = null!;
+        private RoundedButton versusHostButton = null!;
+        private RoundedButton versusJoinButton = null!;
+        private RoundedButton versusDisconnectButton = null!;
 
         private UserModSelectOverlay modSelect = null!;
         private IDisposable? modSelectRegistration;
@@ -250,6 +275,10 @@ namespace osu.Game.OsuSR.Screens
             SeriesLength.Value = settings.SeriesLength;
             MixMode.Value = settings.MixMode;
             LongStreams.Value = settings.LongStreams;
+            VersusEnabled.Value = settings.VersusEnabled;
+            VersusSendMissingMaps.Value = settings.VersusSendMissingMaps;
+            VersusName.Value = settings.VersusName;
+            VersusAddress.Value = settings.VersusAddress;
 
             var restoredSkillsets = startingSkillsets ?? settings.ParsedSkillsets.ToArray();
 
@@ -427,6 +456,60 @@ namespace osu.Game.OsuSR.Screens
                                                     },
                                                 },
                                             },
+                                            new SettingsCheckbox
+                                            {
+                                                LabelText = "Versus P2P (WIP)",
+                                                Current = VersusEnabled,
+                                            },
+                                            versusPanel = new FillFlowContainer
+                                            {
+                                                RelativeSizeAxes = Axes.X,
+                                                AutoSizeAxes = Axes.Y,
+                                                Direction = FillDirection.Vertical,
+                                                Spacing = new Vector2(0, 10),
+                                                Children = new Drawable[]
+                                                {
+                                                    new SettingsTextBox
+                                                    {
+                                                        LabelText = "Ton pseudo",
+                                                        Current = VersusName,
+                                                    },
+                                                    new SettingsTextBox
+                                                    {
+                                                        LabelText = $"Adresse de l'hôte (IP ou nom, port {VersusSession.DEFAULT_PORT} par défaut, ex. 192.168.1.20:7270)",
+                                                        Current = VersusAddress,
+                                                    },
+                                                    new SettingsCheckbox
+                                                    {
+                                                        LabelText = "Hôte : envoyer les maps manquantes à l'adversaire (WIP)",
+                                                        Current = VersusSendMissingMaps,
+                                                    },
+                                                    versusHostButton = new RoundedButton
+                                                    {
+                                                        RelativeSizeAxes = Axes.X,
+                                                        Text = "Héberger une partie",
+                                                        Action = startHosting,
+                                                    },
+                                                    versusJoinButton = new RoundedButton
+                                                    {
+                                                        RelativeSizeAxes = Axes.X,
+                                                        Text = "Rejoindre l'adresse ci-dessus",
+                                                        Action = joinGame,
+                                                    },
+                                                    versusDisconnectButton = new RoundedButton
+                                                    {
+                                                        RelativeSizeAxes = Axes.X,
+                                                        Text = "Se déconnecter",
+                                                        Alpha = 0,
+                                                        Action = closeVersus,
+                                                    },
+                                                    versusStatusText = new OsuSpriteText
+                                                    {
+                                                        Font = OsuFont.Default.With(size: 14),
+                                                        Colour = colours.Yellow,
+                                                    },
+                                                }
+                                            },
                                             section("Classification", null, colours),
                                             feedbackSummaryText = new OsuSpriteText
                                             {
@@ -505,10 +588,20 @@ namespace osu.Game.OsuSR.Screens
             MaximumDuration.BindValueChanged(_ => saveSettings());
             SessionMinutes.BindValueChanged(_ => saveSettings());
 
-            foreach (var option in new[] { PreferTaggedMaps, MatchBpm, SeriesMode, InfiniteMode, IncludeUnknownStatus, AdaptiveDifficulty, LongStreams })
+            foreach (var option in new[] { PreferTaggedMaps, MatchBpm, SeriesMode, InfiniteMode, IncludeUnknownStatus, AdaptiveDifficulty, LongStreams, VersusEnabled, VersusSendMissingMaps })
                 option.BindValueChanged(_ => saveSettings());
 
             MixMode.BindValueChanged(_ => updateSkillsets());
+            VersusName.BindValueChanged(_ => saveSettings());
+            VersusAddress.BindValueChanged(_ => saveSettings());
+
+            VersusEnabled.BindValueChanged(v =>
+            {
+                versusPanel.Alpha = v.NewValue ? 1 : 0;
+
+                if (!v.NewValue)
+                    closeVersus();
+            }, true);
 
             foreach (var enabled in SkillsetEnabled.Values)
                 enabled.BindValueChanged(_ => updateSkillsets());
@@ -588,6 +681,10 @@ namespace osu.Game.OsuSR.Screens
             settings.SeriesLength = SeriesLength.Value;
             settings.MixMode = MixMode.Value;
             settings.LongStreams = LongStreams.Value;
+            settings.VersusEnabled = VersusEnabled.Value;
+            settings.VersusSendMissingMaps = VersusSendMissingMaps.Value;
+            settings.VersusName = VersusName.Value;
+            settings.VersusAddress = VersusAddress.Value;
             settings.Save(storage);
         }
 
@@ -630,7 +727,35 @@ namespace osu.Game.OsuSR.Screens
 
             string separator = MixMode.Value == SkillsetMixMode.Combo ? " + " : " / ";
             titleText.Text = selected.Length == 0 ? "Session continue" : $"Session continue : {string.Join(separator, selected.Select(s => s.GetDescription()))}";
-            startButton.Enabled.Value = selected.Length > 0;
+            refreshStartButton();
+        }
+
+        private void refreshStartButton()
+        {
+            bool hasSkillsets = SelectedSkillsets.Length > 0;
+
+            switch (versus)
+            {
+                case { Role: VersusRole.Guest }:
+                    startButton.Text = "L'hôte lance la partie";
+                    startButton.Enabled.Value = false;
+                    break;
+
+                case { Role: VersusRole.Host } when !versus.IsConnected:
+                    startButton.Text = "En attente de l'adversaire…";
+                    startButton.Enabled.Value = false;
+                    break;
+
+                case { Role: VersusRole.Host }:
+                    startButton.Text = "Commencer le versus";
+                    startButton.Enabled.Value = hasSkillsets;
+                    break;
+
+                default:
+                    startButton.Text = "Commencer";
+                    startButton.Enabled.Value = hasSkillsets;
+                    break;
+            }
         }
 
         protected override void LoadComplete()
@@ -646,6 +771,8 @@ namespace osu.Game.OsuSR.Screens
         protected override void Dispose(bool isDisposing)
         {
             modSelectRegistration?.Dispose();
+            versusTransfer?.Dispose();
+            versus?.Dispose();
             base.Dispose(isDisposing);
         }
 
@@ -668,9 +795,18 @@ namespace osu.Game.OsuSR.Screens
                 results.AddRange(seriesPlayer.Results);
                 updateFeedbackSummary();
 
+                bool wasVersus = versusPlaying;
+
                 stopSession(seriesPlayer.Results.Count > 0
                     ? $"Série terminée : {results.Count} passage(s) joué(s)."
                     : null);
+
+                if (wasVersus)
+                {
+                    versusLastScore = seriesPlayer.FinalScore;
+                    lastResultText.Text = versusResultText() ?? string.Empty;
+                }
+
                 return;
             }
 
@@ -703,6 +839,7 @@ namespace osu.Game.OsuSR.Screens
         public override bool OnExiting(ScreenExitEvent e)
         {
             modSelect.Hide();
+            closeVersus();
             Volatile.Write(ref sessionRunning, false);
             saveSegmentCache();
             indexCancellation?.Cancel();
@@ -740,7 +877,7 @@ namespace osu.Game.OsuSR.Screens
             sessionClock.Restart();
             setupPanel.FadeOut(200);
 
-            if (SeriesMode.Value)
+            if (SeriesMode.Value || versus is { Role: VersusRole.Host })
                 startSeries();
             else
                 prepareNextSegment();
@@ -754,6 +891,16 @@ namespace osu.Game.OsuSR.Screens
             running = false;
             Volatile.Write(ref sessionRunning, false);
             preparationCancellation?.Cancel();
+            pendingVersusStart = null;
+            versusPlaying = false;
+
+            if (versusMods != null)
+            {
+                versusMods = null;
+                applyMods();
+            }
+
+            versusConfig = null;
             restoreMods();
             restoreVolume();
             countdownText.FadeOut(200);
@@ -1399,6 +1546,182 @@ namespace osu.Game.OsuSR.Screens
             }
         }
 
+        #region Versus (WIP)
+
+        private int versusPort(string address, out string host)
+        {
+            host = address.Trim();
+            int colon = host.LastIndexOf(':');
+
+            if (colon > 0 && !host.EndsWith(']') && int.TryParse(host[(colon + 1)..], NumberStyles.None, CultureInfo.InvariantCulture, out int port) && port is > 0 and < 65536)
+            {
+                host = host[..colon];
+                return port;
+            }
+
+            return VersusSession.DEFAULT_PORT;
+        }
+
+        private VersusSession createVersus()
+        {
+            closeVersus();
+
+            var created = versus = new VersusSession(VersusName.Value);
+
+            // The opponent compares libraries by the hash of each map, nothing else about the player's library is sent.
+            created.SetLocalLibrary(realm.Run(r => r.All<BeatmapInfo>()
+                                                    .Filter($"{nameof(BeatmapInfo.Ruleset)}.{nameof(RulesetInfo.ShortName)} == $0 AND {nameof(BeatmapInfo.Hidden)} == false", osuRuleset.ShortName)
+                                                    .AsEnumerable().Select(b => b.MD5Hash).Where(h => !string.IsNullOrEmpty(h)).Distinct().ToList()));
+
+            created.StateChanged += () => Schedule(onVersusStateChanged);
+            created.ConfigReceived += config => Schedule(() => startVersusAsGuest(config));
+            created.OpponentFinished += () => Schedule(() =>
+            {
+                if (!running && versusLastScore != null)
+                    lastResultText.Text = versusResultText() ?? string.Empty;
+            });
+
+            versusTransfer = new VersusMapTransfer(created, storage.GetFullPath(Path.Combine("osu-sr", "versus-maps"), true));
+            return created;
+        }
+
+        private void startHosting()
+        {
+            if (running)
+                return;
+
+            var session = createVersus();
+            session.Host(versusPort(VersusAddress.Value, out _));
+            onVersusStateChanged();
+        }
+
+        private void joinGame()
+        {
+            if (running || string.IsNullOrWhiteSpace(VersusAddress.Value))
+                return;
+
+            int port = versusPort(VersusAddress.Value, out string host);
+            createVersus().Join(host, port);
+            onVersusStateChanged();
+        }
+
+        private void closeVersus()
+        {
+            versusTransfer?.Dispose();
+            versusTransfer = null;
+            versus?.Dispose();
+            versus = null;
+            versusConfig = null;
+            pendingVersusStart = null;
+
+            if (IsLoaded)
+                onVersusStateChanged();
+        }
+
+        private void onVersusStateChanged()
+        {
+            if (!IsLoaded)
+                return;
+
+            bool active = versus is { Role: not VersusRole.None };
+
+            // A connection that failed, or ended, leaves nothing to keep.
+            if (versus is { Role: VersusRole.None } && !versus.IsConnected)
+            {
+                versusStatusText.Text = versus.Status;
+                versusTransfer?.Dispose();
+                versusTransfer = null;
+                versus = null;
+            }
+            else
+                versusStatusText.Text = versus?.Status ?? string.Empty;
+
+            versusHostButton.Enabled.Value = !active && !running;
+            versusJoinButton.Enabled.Value = !active && !running;
+            versusDisconnectButton.Alpha = active ? 1 : 0;
+            refreshStartButton();
+
+            // The opponent left before the start: nobody to wait for.
+            if (versus is { IsConnected: false })
+                startVersusPlay();
+        }
+
+        /// <summary>Starts the series for real (once the opponent is ready too, or is gone).</summary>
+        private void startVersusPlay() => Interlocked.Exchange(ref pendingVersusStart, null)?.Invoke();
+
+        /// <summary>The host started a series: the guest plays the same one, with the host's mods.</summary>
+        private void startVersusAsGuest(VersusConfig config)
+        {
+            if (running || !this.IsCurrentScreen() || versus is not { Role: VersusRole.Guest })
+                return;
+
+            versusConfig = config;
+            var ruleset = osuRuleset.CreateInstance();
+
+            try
+            {
+                versusMods = config.Mods.Select(m => m.ToMod(ruleset)).ToArray();
+            }
+            catch (Exception ex)
+            {
+                Logger.Log($"OSU SR: could not use the host's mods ({ex.Message})");
+                versusMods = Array.Empty<Mod>();
+            }
+
+            applyMods();
+
+            running = true;
+            Volatile.Write(ref sessionRunning, true);
+            results.Clear();
+            startedSkillsets.Clear();
+            currentBeatmapId = null;
+            currentBpm = null;
+            lastResultText.Text = string.Empty;
+            setupPanel.FadeOut(200);
+
+            startSeries();
+        }
+
+        /// <summary>Finds a part's map on the guest's side: in the library, else among the maps received from the host.</summary>
+        private WorkingBeatmap? resolveVersusBeatmap(string hash, CancellationToken token)
+        {
+            var info = realm.Run(r => r.All<BeatmapInfo>().Filter($"{nameof(BeatmapInfo.MD5Hash)} == $0 AND {nameof(BeatmapInfo.Ruleset)}.{nameof(RulesetInfo.ShortName)} == $1", hash, osuRuleset.ShortName)
+                                       .FirstOrDefault()?.Detach());
+
+            if (info != null)
+                return beatmaps.GetWorkingBeatmap(info);
+
+            if (versusTransfer == null || !versusTransfer.WaitForReceived(hash, TimeSpan.FromSeconds(90), token) || !versusTransfer.TryGetReceived(hash, out string folder))
+                return null;
+
+            return VersusWorkingBeatmap.TryCreate(folder, hash, osuRuleset, audio);
+        }
+
+        /// <summary>Host (WIP): sends a map's .osu file and audio to the opponent in the background.</summary>
+        private void sendMapToOpponent(WorkingBeatmap working)
+        {
+            var info = working.BeatmapInfo;
+
+            Stream? open(string? name) => string.IsNullOrEmpty(name) ? null : working.GetStream(working.BeatmapSetInfo.GetPathForFile(name));
+
+            versusTransfer?.Send(info.MD5Hash, () => open(info.Path), () => open(info.Metadata.AudioFile));
+        }
+
+        private string? versusResultText()
+        {
+            var opponent = versus?.OpponentFinal ?? versus?.OpponentScore;
+
+            if (versus == null || versusLastScore is not long mine || opponent == null)
+                return versusLastScore is long alone ? $"Versus : ton score {alone:N0}." : null;
+
+            string verdict = mine > opponent.Score ? "Victoire !" : mine < opponent.Score ? "Défaite." : "Égalité.";
+
+            return $"Versus : {mine:N0} contre {versus.OpponentName} {opponent.Score:N0} · {verdict}"
+                   + (versus.OpponentFinal == null ? " (l'adversaire joue encore)" : string.Empty);
+        }
+
+        #endregion
+
         private void startSeries()
         {
             preparationCancellation?.Cancel();
@@ -1418,12 +1741,58 @@ namespace osu.Game.OsuSR.Screens
             double? bpm = null;
             var seriesFinder = finder;
             SeriesFeed? seriesFeed = null;
-            bool adaptive = AdaptiveDifficulty.Value;
+            var currentVersus = versus;
+            bool versusHost = currentVersus is { Role: VersusRole.Host };
+            bool versusGuest = currentVersus is { Role: VersusRole.Guest } && versusConfig != null;
+            bool sendMissing = versusHost && VersusSendMissingMaps.Value && versusTransfer != null;
+            versusPlaying = versusHost || versusGuest;
+            versusLastScore = null;
+
+            // Both players have to play the same thing: no adaptive difficulty, which would depend on one player only.
+            bool adaptive = AdaptiveDifficulty.Value && !versusPlaying;
             bool includeUnknown = IncludeUnknownStatus.Value;
             var wantedDuration = duration;
+            bool infinite = versusGuest ? versusConfig!.Infinite : InfiniteMode.Value;
+            int seriesLength = versusGuest ? versusConfig!.SeriesLength : SeriesLength.Value;
+
+            if (versusHost)
+            {
+                versusConfig = new VersusConfig { Mods = SelectedMods.Value.Select(m => new APIMod(m)).ToList(), Infinite = infinite, SeriesLength = seriesLength };
+                currentVersus!.StartSeries(versusConfig);
+            }
+
+            int partsSent = 0;
+            (WorkingBeatmap Beatmap, MapSegment Segment)? reserved = null;
 
             // The candidates are looked up once for the whole series, not for each part.
             List<(Guid ID, double Weight, double BPM, string Hash)>? pool = null;
+
+            (WorkingBeatmap Beatmap, MapSegment Segment)? find(List<(Guid ID, double Weight, double BPM, string Hash)> candidates, CancellationToken token)
+            {
+                double offset = adaptive ? seriesFeed?.StarOffset ?? 0 : 0;
+                var found = findNextSegment(candidates, choice, Math.Max(0, min + offset), max + offset, matchBpm ? bpm : null, recentMaps, played.ToArray(), wantedDuration, token);
+
+                // Nothing in the shifted range: try the range as chosen, and then without keeping the tempo, before giving up.
+                if (found == null && offset != 0)
+                    found = findNextSegment(candidates, choice, min, max, matchBpm ? bpm : null, recentMaps, played.ToArray(), wantedDuration, token);
+
+                if (found == null && matchBpm && bpm != null)
+                    found = findNextSegment(candidates, choice, Math.Max(0, min + offset), max + offset, null, recentMaps, played.ToArray(), wantedDuration, token);
+
+                return found;
+            }
+
+            // Versus guest: the parts are the host's, in the same order, with the same objects.
+            SeriesPart? findNextAsGuest(CancellationToken token)
+            {
+                var part = currentVersus!.WaitForPart(token);
+
+                if (part == null)
+                    return null;
+
+                var working = resolveVersusBeatmap(part.Hash, token) ?? throw new InvalidOperationException($"map {part.Hash} is not available");
+                return new SeriesPart(working, part.Segment with { BeatmapID = null });
+            }
 
             SeriesPart? findNext(CancellationToken token)
             {
@@ -1431,22 +1800,64 @@ namespace osu.Game.OsuSR.Screens
                 if (timeIsUp)
                     return null;
 
+                if (versusGuest)
+                    return findNextAsGuest(token);
+
                 // With adaptive difficulty the candidates cover the range the offset can reach.
                 double reach = adaptive ? SeriesFeed.MAXIMUM_STAR_OFFSET : 0;
                 pool ??= loadPool(skillsets, Math.Max(0, min - reach), max + reach, preferTagged, includeUnknown);
 
-                double offset = adaptive ? seriesFeed?.StarOffset ?? 0 : 0;
-                var found = findNextSegment(pool, choice, Math.Max(0, min + offset), max + offset, matchBpm ? bpm : null, recentMaps, played.ToArray(), wantedDuration, token);
+                (WorkingBeatmap Beatmap, MapSegment Segment)? found = null;
 
-                // Nothing in the shifted range: try the range as chosen, and then without keeping the tempo, before giving up.
-                if (found == null && offset != 0)
-                    found = findNextSegment(pool, choice, min, max, matchBpm ? bpm : null, recentMaps, played.ToArray(), wantedDuration, token);
+                if (versusHost)
+                {
+                    // Version 1: only the maps both players have. Version 2 (WIP): maps the opponent lacks are sent in the background, one at a time,
+                    // and are only played once they arrived; until then the series goes on with the common maps.
+                    var theirs = currentVersus!.OpponentLibrary ?? new HashSet<string>();
 
-                if (found == null && matchBpm && bpm != null)
-                    found = findNextSegment(pool, choice, Math.Max(0, min + offset), max + offset, null, recentMaps, played.ToArray(), wantedDuration, token);
+                    if (sendMissing)
+                    {
+                        if (reserved is { } waiting && versusTransfer!.IsAcknowledged(waiting.Beatmap.BeatmapInfo.MD5Hash))
+                        {
+                            found = waiting;
+                            reserved = null;
+                        }
+                        else if (reserved == null && !versusTransfer!.InFlight)
+                        {
+                            var missing = pool.Where(p => !theirs.Contains(p.Hash)).ToList();
+                            reserved = missing.Count > 0 ? find(missing, token) : null;
+
+                            if (reserved is { } sending)
+                                sendMapToOpponent(sending.Beatmap);
+                        }
+                    }
+
+                    if (found == null)
+                        found = find(pool.Where(p => theirs.Contains(p.Hash)).ToList(), token);
+
+                    // No common map in range: wait for the map being sent rather than ending the series.
+                    for (int waited = 0; found == null && reserved is { } pending && waited < 600 && !token.IsCancellationRequested; waited++)
+                    {
+                        if (versusTransfer!.IsAcknowledged(pending.Beatmap.BeatmapInfo.MD5Hash))
+                        {
+                            found = pending;
+                            reserved = null;
+                            break;
+                        }
+
+                        Thread.Sleep(100);
+                    }
+                }
+                else
+                    found = find(pool, token);
 
                 if (found == null)
+                {
+                    if (versusHost)
+                        currentVersus!.SendEndOfSeries();
+
                     return null;
+                }
 
                 var (working, segment) = found.Value;
                 played.Add(segment.Skillset);
@@ -1460,10 +1871,15 @@ namespace osu.Game.OsuSR.Screens
                 bpm = working.BeatmapInfo.BPM;
 
                 var (before, after) = wantedDuration.SeriesExtension(segment, PRE_DROP, POST_DROP);
-                return new SeriesPart(working, seriesFinder.ExtendSegment(working, segment, before, after, token));
+                var extended = seriesFinder.ExtendSegment(working, segment, before, after, token);
+
+                if (versusHost)
+                    currentVersus!.SendPart(new VersusPart { Index = partsSent++, Hash = working.BeatmapInfo.MD5Hash, Segment = extended });
+
+                return new SeriesPart(working, extended);
             }
 
-            var feed = new SeriesFeed(seriesFinder, findNext, InfiniteMode.Value ? (SessionMinutes.Value > 0 ? int.MaxValue - 1 : int.MaxValue) : SeriesLength.Value);
+            var feed = new SeriesFeed(seriesFinder, findNext, infinite ? (SessionMinutes.Value > 0 ? int.MaxValue - 1 : int.MaxValue) : seriesLength);
             seriesFeed = feed;
             feed.Start();
 
@@ -1511,9 +1927,11 @@ namespace osu.Game.OsuSR.Screens
 
             ApplyToBackground(b => ((BackgroundScreenBeatmap)b).Beatmap = first.Part.Beatmap);
 
-            statusText.Text = InfiniteMode.Value ? "Série infinie (Échap pour quitter)" : $"Série de {SeriesLength.Value} passage(s)";
+            bool infinite = versus is { Role: VersusRole.Guest } && versusConfig != null ? versusConfig.Infinite : InfiniteMode.Value;
+            int length = versus is { Role: VersusRole.Guest } && versusConfig != null ? versusConfig.SeriesLength : SeriesLength.Value;
+            statusText.Text = infinite ? "Série infinie (Échap pour quitter)" : $"Série de {length} passage(s)";
 
-            var player = new SeriesPlayer(finder, composite, first.Part, first.Slot, feed, Feedback, AdaptiveDifficulty.Value);
+            var player = new SeriesPlayer(finder, composite, first.Part, first.Slot, feed, Feedback, AdaptiveDifficulty.Value && !versusPlaying, versusPlaying ? versus : null);
 
             LoadComponentAsync(player, _ =>
             {
@@ -1524,7 +1942,24 @@ namespace osu.Game.OsuSR.Screens
                 }
 
                 currentSeriesPlayer = player;
-                this.Push(player);
+
+                void push()
+                {
+                    if (running && this.IsCurrentScreen())
+                        this.Push(player);
+                    else
+                        feed.Dispose();
+                }
+
+                if (versusPlaying && versus is { IsConnected: true } playing)
+                {
+                    // Both players start at the same moment: the host says when, once both have their first part loaded.
+                    statusText.Text = "En attente de l'adversaire…";
+                    pendingVersusStart = () => Schedule(push);
+                    playing.SignalReady(startVersusPlay);
+                }
+                else
+                    push();
             });
         }
 

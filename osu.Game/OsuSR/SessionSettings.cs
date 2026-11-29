@@ -41,6 +41,15 @@ namespace osu.Game.OsuSR
         public bool AdaptiveDifficulty { get; set; }
         public int SeriesLength { get; set; } = 5;
 
+        /// <summary>WIP: the versus (P2P) section of the setup. Off by default.</summary>
+        public bool VersusEnabled { get; set; }
+
+        /// <summary>WIP of the WIP: the host also sends the maps the guest doesn't have.</summary>
+        public bool VersusSendMissingMaps { get; set; }
+
+        public string VersusName { get; set; } = "Joueur";
+        public string VersusAddress { get; set; } = string.Empty;
+
         /// <summary>With several skillsets: alternate between them, or play parts that hold all of them (see <see cref="SkillsetMixMode"/>).</summary>
         [JsonConverter(typeof(StringEnumConverter))]
         public SkillsetMixMode MixMode { get; set; } = SkillsetMixMode.Alternate;
