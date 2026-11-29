@@ -186,7 +186,7 @@ namespace osu.Game.Rulesets.Osu.Tests.OsuSR
 
             // Close, then wide: the stream becomes spaced once, where it widens.
             var widening = finder.Analyse(createBeatmap(line(0, beat / 4, Enumerable.Range(0, 60).Select(i => i < 30 ? 30f : 100f)))).Notes;
-            var spaced = widening.Select(n => n.Pattern.HasFlag(NotePattern.SpacedStream)).ToArray();
+            bool[] spaced = widening.Select(n => n.Pattern.HasFlag(NotePattern.SpacedStream)).ToArray();
 
             Assert.That(spaced.Take(20).Any(x => x), Is.False);
             Assert.That(spaced.Skip(40).All(x => x), Is.True);
@@ -886,7 +886,7 @@ namespace osu.Game.Rulesets.Osu.Tests.OsuSR
             for (int i = 0; i < 8; i++)
                 objects.AddRange(scattered(i * 16_000, 72, beat / 2));
 
-            var found = ((ISkillsetSegmentFinder)new SkillsetSegmentFinder { MinimumPurity = 0.3 }).FindSegments(createBeatmap(objects, approachRate: 8), new[] { Skillset.Jumps, Skillset.LowAr }, 3);
+            var found = new SkillsetSegmentFinder { MinimumPurity = 0.3 }.FindSegments(createBeatmap(objects, approachRate: 8), new[] { Skillset.Jumps, Skillset.LowAr }, 3);
 
             Assert.That(found[Skillset.Jumps].Count(s => !s.Mixed), Is.EqualTo(3));
             Assert.That(found[Skillset.LowAr].Count(s => !s.Mixed), Is.EqualTo(3 + SkillsetCombinations.SCARCE_EXTRA_SEGMENTS));

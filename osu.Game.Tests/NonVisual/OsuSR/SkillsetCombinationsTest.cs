@@ -241,7 +241,8 @@ namespace osu.Game.Tests.NonVisual.OsuSR
             // Low AR notes are the jumps of the part: low AR is played whatever its jumps' stars.
             var lowAr = part(new[] { Skillset.Jumps },
                 new Dictionary<Skillset, double> { [Skillset.Jumps] = 0.8, [Skillset.LowAr] = 0.9 },
-                new Dictionary<Skillset, double> { [Skillset.Jumps] = 6.5, [Skillset.LowAr] = 5 }) with { Skillset = Skillset.LowAr };
+                new Dictionary<Skillset, double> { [Skillset.Jumps] = 6.5, [Skillset.LowAr] = 5 });
+            lowAr = lowAr with { Skillset = Skillset.LowAr };
 
             Assert.That(SkillsetCombinations.PlayableAs(lowAr, new[] { Skillset.LowAr }), Is.EqualTo(Skillset.LowAr));
 
@@ -282,7 +283,8 @@ namespace osu.Game.Tests.NonVisual.OsuSR
             // A tech part is rated as a whole (its notes are jumps and finger control too): on tech's scale, and played for tech whatever its jumps' stars.
             var tech = part(new[] { Skillset.Jumps, Skillset.FingerControl },
                 new Dictionary<Skillset, double> { [Skillset.Jumps] = 0.7, [Skillset.FingerControl] = 0.5, [Skillset.Tech] = 0.3 },
-                new Dictionary<Skillset, double> { [Skillset.Jumps] = 6.2, [Skillset.FingerControl] = 6, [Skillset.Tech] = 4.5 }) with { Skillset = Skillset.Tech };
+                new Dictionary<Skillset, double> { [Skillset.Jumps] = 6.2, [Skillset.FingerControl] = 6, [Skillset.Tech] = 4.5 });
+            tech = tech with { Skillset = Skillset.Tech };
 
             Assert.That(weights.AdjustedStars(tech), Is.EqualTo(6 * weights[Skillset.Tech]).Within(1e-9));
             Assert.That(SkillsetCombinations.PlayableAs(tech, new[] { Skillset.Tech }), Is.EqualTo(Skillset.Tech));

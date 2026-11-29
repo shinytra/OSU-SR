@@ -24,7 +24,7 @@ namespace osu.Game.Tests.NonVisual.OsuSR
         {
             string[] forbidden = { "offset", "time", "latency", "delay" };
 
-            var offending = message.GetProperties().Select(p => p.Name).Where(n => forbidden.Any(f => n.Contains(f, StringComparison.OrdinalIgnoreCase))).ToArray();
+            string[] offending = message.GetProperties().Select(p => p.Name).Where(n => forbidden.Any(f => n.Contains(f, StringComparison.OrdinalIgnoreCase))).ToArray();
 
             Assert.That(offending, Is.Empty);
         }

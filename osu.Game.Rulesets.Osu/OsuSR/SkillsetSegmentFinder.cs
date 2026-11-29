@@ -839,7 +839,7 @@ namespace osu.Game.Rulesets.Osu.OsuSR
 
                 var notes = PatternClassifier.Classify(playableBeatmap, objects);
 
-                var snapOrFlow = recorder.Snap.Select((snap, i) => Math.Max(snap, recorder.Flow[i])).ToArray();
+                double[] snapOrFlow = recorder.Snap.Select((snap, i) => Math.Max(snap, recorder.Flow[i])).ToArray();
 
                 return new SkillsetProfile(objects.Select(o => o.BaseObject).ToArray(), new Dictionary<Skillset, IReadOnlyList<double>>
                 {

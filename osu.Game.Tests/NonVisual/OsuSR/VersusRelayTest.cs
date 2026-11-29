@@ -78,7 +78,7 @@ namespace osu.Game.Tests.NonVisual.OsuSR
                 foreach (var s in both)
                     await s.SendAsync(Encoding.UTF8.GetBytes("paired"), WebSocketMessageType.Text, true, CancellationToken.None).ConfigureAwait(false);
 
-                var buffer = new byte[4096];
+                byte[] buffer = new byte[4096];
 
                 while (ws.State == WebSocketState.Open)
                 {
@@ -120,7 +120,7 @@ namespace osu.Game.Tests.NonVisual.OsuSR
             byte[] hello = Encoding.UTF8.GetBytes("hello\n");
             host!.Write(hello, 0, hello.Length);
 
-            var buffer = new byte[64];
+            byte[] buffer = new byte[64];
             int read = guest!.Read(buffer, 0, buffer.Length);
             Assert.That(Encoding.UTF8.GetString(buffer, 0, read), Is.EqualTo("hello\n"));
         }
