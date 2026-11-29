@@ -42,7 +42,7 @@ namespace osu.Game.Rulesets.Osu.OsuSR
 
         private static bool isCutting(Mod mod) => mod is OsuModSegment || mod is SkillsetSegmentFinder.KeepObjectsMod;
 
-        public IBeatmap GetPlayableBeatmap(IRulesetInfo ruleset, IReadOnlyList<Mod> mods = null)
+        public IBeatmap GetPlayableBeatmap(IRulesetInfo ruleset, IReadOnlyList<Mod>? mods = null)
             => GetPlayableBeatmap(ruleset, mods, CancellationToken.None);
 
         public IBeatmap GetPlayableBeatmap(IRulesetInfo ruleset, IReadOnlyList<Mod> mods, CancellationToken cancellationToken)

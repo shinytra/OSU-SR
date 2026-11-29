@@ -99,7 +99,7 @@ namespace osu.Game.Rulesets.Osu.Tests.OsuSR
         {
             // Indexing rates every part from one conversion of the map: the numbers must be the ones the regular conversion gives.
             var beatmap = GetBeatmap("801165");
-            var refined = finder.FindRefinedSegments(beatmap, Enum.GetValues<Skillset>(), 3).Values.SelectMany(v => v).Where(s => s.LabelStars.Count <= 1).ToList();
+            var refined = finder.FindRefinedSegments(beatmap, Enum.GetValues<Skillset>(), 3).Values.SelectMany(v => v).Where(s => (s.LabelStars?.Count ?? 0) <= 1).ToList();
 
             Assert.That(refined, Is.Not.Empty);
 
