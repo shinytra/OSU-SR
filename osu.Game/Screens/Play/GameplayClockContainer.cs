@@ -51,6 +51,9 @@ namespace osu.Game.Screens.Play
         /// </summary>
         protected readonly FramedBeatmapClock GameplayClock;
 
+        // OSU SR: lets the series player apply the user/platform/beatmap offsets to the music it drives itself.
+        public double TotalAppliedOffset => GameplayClock.TotalAppliedOffset;
+
         protected override Container<Drawable> Content { get; } = new Container { RelativeSizeAxes = Axes.Both };
 
         /// <summary>
