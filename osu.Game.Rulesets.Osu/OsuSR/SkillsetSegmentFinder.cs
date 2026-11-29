@@ -407,7 +407,10 @@ namespace osu.Game.Rulesets.Osu.OsuSR
             bool accepts(int first, int last) => own.Purity(first, last) >= minimumPurity
                                                  && (skillset != Skillset.Alt || jumps.Purity(first, last) <= SkillsetCombinations.ALT_MAX_JUMP_SHARE);
 
-            return search(profile, skillset, own, SegmentLengths, maxSegments, accepts, own.Purity, false, false, minimumPurity);
+            // (The property skillsets are what all of their part's notes make together: their edges aren't cut.)
+            double? trimFloor = SkillsetCombinations.PROPERTY_SKILLSETS.Contains(skillset) ? null : minimumPurity;
+
+            return search(profile, skillset, own, SegmentLengths, maxSegments, accepts, own.Purity, false, false, trimFloor);
         }
 
         /// <summary>
@@ -528,7 +531,7 @@ namespace osu.Game.Rulesets.Osu.OsuSR
                     (first, last) = trimEdges(own, first, last, floor, lengths.Min() * MINIMUM_TRIMMED_SHARE);
 
                 if (SnapToBars && profile.Beatmap != null)
-                    (first, last) = snapToBars(profile, first, last, accepts);
+                    (first, last) = snapToBars(profile, first, last, SkillsetCombinations.PROPERTY_SKILLSETS.Contains(skillset) ? (_, _) => true : accepts);
 
                 double purity = purityOf(first, last);
 
