@@ -229,6 +229,8 @@ namespace osu.Game.OsuSR.Screens
         private OsuSpriteText titleText = null!;
         private OsuSpriteText feedbackSummaryText = null!;
         private RoundedButton startButton = null!;
+        private FillFlowContainer setupFlow = null!;
+        private Drawable mixModeDropdown = null!;
         private OsuSpriteText statusText = null!;
         private OsuSpriteText indexText = null!;
         private CancellationTokenSource? indexCancellation;
@@ -363,7 +365,7 @@ namespace osu.Game.OsuSR.Screens
                                         Colour = colours.Gray3,
                                         Alpha = 0.8f,
                                     },
-                                    new FillFlowContainer
+                                    setupFlow = new FillFlowContainer
                                     {
                                         RelativeSizeAxes = Axes.X,
                                         AutoSizeAxes = Axes.Y,
@@ -386,17 +388,12 @@ namespace osu.Game.OsuSR.Screens
                                                     Current = p.Value,
                                                 }).Append(Empty()).Take(2).ToArray()).ToArray(),
                                             },
-                                            new SettingsEnumDropdown<SkillsetMixMode>
+                                            mixModeDropdown = new SettingsEnumDropdown<SkillsetMixMode>
                                             {
                                                 LabelText = "Plusieurs skillsets",
                                                 TooltipText = "Alterner : chaque passage est d'un des skillsets, à tour de rôle. "
                                                               + "Combo : chaque passage contient tous les skillsets cochés (au moins 30 % des notes chacun) à un niveau proche.",
                                                 Current = MixMode,
-                                            },
-                                            new SettingsCheckbox
-                                            {
-                                                LabelText = "Streams : passages longs (endurance, 20-30 s)",
-                                                Current = LongStreams,
                                             },
                                             section("Difficulté", "étoiles du passage joué", colours),
                                             new SettingsSlider<double>
@@ -411,7 +408,13 @@ namespace osu.Game.OsuSR.Screens
                                                 Current = MaximumStars,
                                                 KeyboardStep = 0.1f,
                                             },
-                                            section("Durée d'un passage", "secondes, du premier au dernier cercle", colours),
+                                            startButton = new RoundedButton
+                                            {
+                                                RelativeSizeAxes = Axes.X,
+                                                Text = "Commencer",
+                                                Action = startPressed,
+                                            },
+                                            section("Durée", "d'un passage et de la session", colours, collapsible: true),
                                             new SettingsSlider<double>
                                             {
                                                 LabelText = "Durée minimum (plus court = rallongé autour du passage dur)",
@@ -430,13 +433,18 @@ namespace osu.Game.OsuSR.Screens
                                                 Current = SessionMinutes,
                                                 KeyboardStep = 5,
                                             },
-                                            section("Mods", null, colours),
+                                            new SettingsCheckbox
+                                            {
+                                                LabelText = "Streams : passages longs (endurance, 20-30 s)",
+                                                Current = LongStreams,
+                                            },
+                                            section("Mods", null, colours, collapsible: true),
                                             modsButton = new RoundedButton
                                             {
                                                 RelativeSizeAxes = Axes.X,
                                                 Action = () => modSelect.ToggleVisibility(),
                                             },
-                                            section("Choix des maps", null, colours),
+                                            section("Choix des maps", "tags, tempo, statut ranked", colours, collapsible: true),
                                             new SettingsCheckbox
                                             {
                                                 LabelText = "Préférer les maps taguées par la communauté",
@@ -453,7 +461,7 @@ namespace osu.Game.OsuSR.Screens
                                                 Current = IncludeUnknownStatus,
                                             },
                                             new OnlineStatusSection(), // OSU SR: ranked status of the local maps from the osu! API v2
-                                            section("Série", "enchaîne les passages sans pause", colours),
+                                            section("Série", "enchaîne les passages sans pause", colours, collapsible: true),
                                             new SettingsCheckbox
                                             {
                                                 LabelText = "Mode série (aucune pause entre les passages)",
@@ -505,60 +513,6 @@ namespace osu.Game.OsuSR.Screens
                                                         LabelText = "Code du salon de l'hôte (l'hôte y colle le code de l'invité si besoin)",
                                                         Current = VersusAddress,
                                                     },
-                                                    new SettingsEnumDropdown<VersusMode>
-                                                    {
-                                                        LabelText = "Mode de victoire (choisi par l'hôte)",
-                                                        Current = VersusModeSetting,
-                                                    },
-                                                    versusRoundsOptions = new FillFlowContainer
-                                                    {
-                                                        RelativeSizeAxes = Axes.X,
-                                                        AutoSizeAxes = Axes.Y,
-                                                        Direction = FillDirection.Vertical,
-                                                        Spacing = new Vector2(0, 10),
-                                                        Children = new Drawable[]
-                                                        {
-                                                            new SettingsSlider<int>
-                                                            {
-                                                                LabelText = "Manches pour gagner (2 = meilleur des 3, 3 = des 5…)",
-                                                                Current = VersusRoundsToWin,
-                                                            },
-                                                            new SettingsEnumDropdown<VersusRoundMetric>
-                                                            {
-                                                                LabelText = "Une manche se gagne à la",
-                                                                Current = VersusMetric,
-                                                            },
-                                                        }
-                                                    },
-                                                    new SettingsSlider<double>
-                                                    {
-                                                        LabelText = "Handicap : multiplicateur du score et de la précision de l'invité",
-                                                        Current = VersusGuestHandicap,
-                                                        KeyboardStep = 0.05f,
-                                                    },
-                                                    new SettingsCheckbox
-                                                    {
-                                                        LabelText = "Draft : bannir des skillsets à tour de rôle avant de jouer",
-                                                        Current = VersusDraft,
-                                                    },
-                                                    draftPanel = new FillFlowContainer
-                                                    {
-                                                        RelativeSizeAxes = Axes.X,
-                                                        AutoSizeAxes = Axes.Y,
-                                                        Direction = FillDirection.Vertical,
-                                                        Spacing = new Vector2(0, 6),
-                                                        Alpha = 0,
-                                                        Child = draftText = new OsuSpriteText
-                                                        {
-                                                            Font = OsuFont.Default.With(size: 16, weight: FontWeight.SemiBold),
-                                                            Colour = colours.Yellow,
-                                                        },
-                                                    },
-                                                    new SettingsCheckbox
-                                                    {
-                                                        LabelText = "Hôte : envoyer les maps manquantes à l'adversaire (WIP)",
-                                                        Current = VersusSendMissingMaps,
-                                                    },
                                                     versusHostButton = new RoundedButton
                                                     {
                                                         RelativeSizeAxes = Axes.X,
@@ -596,14 +550,69 @@ namespace osu.Game.OsuSR.Screens
                                                         Alpha = 0,
                                                         Action = closeVersus,
                                                     },
+                                                    draftPanel = new FillFlowContainer
+                                                    {
+                                                        RelativeSizeAxes = Axes.X,
+                                                        AutoSizeAxes = Axes.Y,
+                                                        Direction = FillDirection.Vertical,
+                                                        Spacing = new Vector2(0, 6),
+                                                        Alpha = 0,
+                                                        Child = draftText = new OsuSpriteText
+                                                        {
+                                                            Font = OsuFont.Default.With(size: 16, weight: FontWeight.SemiBold),
+                                                            Colour = colours.Yellow,
+                                                        },
+                                                    },
                                                     versusStatusText = new OsuSpriteText
                                                     {
                                                         Font = OsuFont.Default.With(size: 14),
                                                         Colour = colours.Yellow,
                                                     },
+                                                    section("Options de la partie", "victoire, handicap, draft", colours, collapsible: true),
+                                                    new SettingsEnumDropdown<VersusMode>
+                                                    {
+                                                        LabelText = "Mode de victoire (choisi par l'hôte)",
+                                                        Current = VersusModeSetting,
+                                                    },
+                                                    versusRoundsOptions = new FillFlowContainer
+                                                    {
+                                                        RelativeSizeAxes = Axes.X,
+                                                        AutoSizeAxes = Axes.Y,
+                                                        Direction = FillDirection.Vertical,
+                                                        Spacing = new Vector2(0, 10),
+                                                        Children = new Drawable[]
+                                                        {
+                                                            new SettingsSlider<int>
+                                                            {
+                                                                LabelText = "Manches pour gagner (2 = meilleur des 3, 3 = des 5…)",
+                                                                Current = VersusRoundsToWin,
+                                                            },
+                                                            new SettingsEnumDropdown<VersusRoundMetric>
+                                                            {
+                                                                LabelText = "Une manche se gagne à la",
+                                                                Current = VersusMetric,
+                                                            },
+                                                        }
+                                                    },
+                                                    new SettingsSlider<double>
+                                                    {
+                                                        LabelText = "Handicap : multiplicateur du score et de la précision de l'invité",
+                                                        Current = VersusGuestHandicap,
+                                                        KeyboardStep = 0.05f,
+                                                    },
+                                                    new SettingsCheckbox
+                                                    {
+                                                        LabelText = "Draft : bannir des skillsets à tour de rôle avant de jouer",
+                                                        Current = VersusDraft,
+                                                    },
+                                                    new SettingsCheckbox
+                                                    {
+                                                        LabelText = "Hôte : envoyer les maps manquantes à l'adversaire (WIP)",
+                                                        Current = VersusSendMissingMaps,
+                                                    },
                                                 }
                                             },
-                                            section("Classification", null, colours),
+                                            section("Classification et index", "corriger les passages mal classés", colours, collapsible: true),
                                             feedbackSummaryText = new OsuSpriteText
                                             {
                                                 Font = OsuFont.Default.With(size: 14),
@@ -625,12 +634,6 @@ namespace osu.Game.OsuSR.Screens
                                                 RelativeSizeAxes = Axes.X,
                                                 Text = "Index des maps (voir et corriger les sections)",
                                                 Action = () => this.Push(new MapIndexScreen(segmentCache, finder, Feedback.PurityAdjustments, IncludeUnknownStatus.Value)),
-                                            },
-                                            startButton = new RoundedButton
-                                            {
-                                                RelativeSizeAxes = Axes.X,
-                                                Text = "Commencer",
-                                                Action = startPressed,
                                             },
                                         }
                                     },
@@ -667,6 +670,9 @@ namespace osu.Game.OsuSR.Screens
                     }
                 },
             };
+
+            collapseSections(setupFlow);
+            collapseSections(versusPanel);
 
             // A series that never ends has no number of parts.
             InfiniteMode.BindValueChanged(v => seriesLengthSlider.Alpha = v.NewValue ? 0 : 1, true);
@@ -731,31 +737,102 @@ namespace osu.Game.OsuSR.Screens
             });
         }
 
-        /// <summary>A heading that groups the options below it.</summary>
-        private static Drawable section(string title, string? hint, OsuColour colours) => new FillFlowContainer
-        {
-            RelativeSizeAxes = Axes.X,
-            AutoSizeAxes = Axes.Y,
-            Direction = FillDirection.Horizontal,
-            Spacing = new Vector2(8, 0),
-            Margin = new MarginPadding { Top = 10, Horizontal = 20 },
-            Children = new Drawable[]
-            {
-                new OsuSpriteText
-                {
-                    Text = title,
-                    Font = OsuFont.Default.With(size: 18, weight: FontWeight.Bold),
-                    Colour = colours.Blue,
-                },
-                new OsuSpriteText
-                {
-                    Text = hint ?? string.Empty,
-                    Font = OsuFont.Default.With(size: 13),
-                    Alpha = 0.6f,
-                },
-            },
-        };
+        /// <summary>
+        /// A heading that groups the options below it. A collapsible one (see <see cref="collapseSections"/>) hides them behind a click, so the screen shows only what is used every time.
+        /// </summary>
+        private static Drawable section(string title, string? hint, OsuColour colours, bool collapsible = false) => new SectionHeader(title, hint, colours, collapsible);
 
+        /// <summary>Puts the options that follow each collapsible heading into a body that the heading shows and hides (closed to begin with).</summary>
+        private static void collapseSections(FillFlowContainer flow)
+        {
+            var children = flow.Children.ToList();
+            flow.Clear(false);
+            FillFlowContainer? body = null;
+
+            foreach (var child in children)
+            {
+                if (child is SectionHeader header)
+                {
+                    flow.Add(header);
+                    body = null;
+
+                    if (header.Collapsible)
+                    {
+                        body = new FillFlowContainer
+                        {
+                            RelativeSizeAxes = Axes.X,
+                            AutoSizeAxes = Axes.Y,
+                            Direction = FillDirection.Vertical,
+                            Spacing = new Vector2(0, 10),
+                            Alpha = 0,
+                        };
+                        header.Body = body;
+                        flow.Add(body);
+                    }
+                }
+                else if (body != null)
+                    body.Add(child);
+                else
+                    flow.Add(child);
+            }
+        }
+
+        private partial class SectionHeader : OsuClickableContainer
+        {
+            public readonly bool Collapsible;
+
+            /// <summary>The options the heading shows and hides.</summary>
+            public Drawable? Body;
+
+            private readonly OsuSpriteText marker;
+            private readonly string title;
+
+            public SectionHeader(string title, string? hint, OsuColour colours, bool collapsible)
+            {
+                this.title = title;
+                Collapsible = collapsible;
+                RelativeSizeAxes = Axes.X;
+                AutoSizeAxes = Axes.Y;
+                Margin = new MarginPadding { Top = 10, Horizontal = 20 };
+
+                Child = new FillFlowContainer
+                {
+                    RelativeSizeAxes = Axes.X,
+                    AutoSizeAxes = Axes.Y,
+                    Direction = FillDirection.Horizontal,
+                    Spacing = new Vector2(8, 0),
+                    Children = new Drawable[]
+                    {
+                        marker = new OsuSpriteText
+                        {
+                            Text = title,
+                            Font = OsuFont.Default.With(size: 18, weight: FontWeight.Bold),
+                            Colour = collapsible ? colours.Yellow : colours.Blue,
+                        },
+                        new OsuSpriteText
+                        {
+                            Text = hint ?? string.Empty,
+                            Font = OsuFont.Default.With(size: 13),
+                            Alpha = 0.6f,
+                        },
+                    },
+                };
+
+                if (collapsible)
+                {
+                    Action = () =>
+                    {
+                        if (Body != null)
+                            Body.Alpha = Body.Alpha > 0 ? 0 : 1;
+
+                        updateMarker();
+                    };
+                    updateMarker();
+                }
+            }
+
+            private void updateMarker() => marker.Text = (Body?.Alpha > 0 ? "− " : "+ ") + title;
+        }
         private void updateFeedbackSummary()
         {
             var adjustments = Feedback.PurityAdjustments.Where(p => p.Value > 0).ToList();
@@ -837,6 +914,7 @@ namespace osu.Game.OsuSR.Screens
             string separator = MixMode.Value == SkillsetMixMode.Combo ? " + " : " / ";
             string title = versusScreen ? "Versus P2P (WIP)" : "Session continue";
             titleText.Text = selected.Length == 0 ? title : $"{title} : {string.Join(separator, selected.Select(s => s.GetDescription()))}";
+            mixModeDropdown.Alpha = selected.Length >= 2 ? 1 : 0;
             refreshStartButton();
         }
 
