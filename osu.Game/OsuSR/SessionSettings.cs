@@ -60,6 +60,7 @@ namespace osu.Game.OsuSR
         public double VersusGuestHandicap { get; set; } = 1;
         public bool VersusDraft { get; set; }
         public string VersusAddress { get; set; } = string.Empty;
+        public string VersusRelayUrl { get; set; } = string.Empty;
 
         /// <summary>With several skillsets: alternate between them, or play parts that hold all of them (see <see cref="SkillsetMixMode"/>).</summary>
         [JsonConverter(typeof(StringEnumConverter))]

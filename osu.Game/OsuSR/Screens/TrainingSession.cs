@@ -181,6 +181,7 @@ namespace osu.Game.OsuSR.Screens
 
         public readonly Bindable<string> VersusName = new Bindable<string>("Joueur");
         public readonly Bindable<string> VersusAddress = new Bindable<string>(string.Empty);
+        public readonly Bindable<string> VersusRelayUrl = new Bindable<string>(string.Empty);
 
         private VersusSession? versus;
         private VersusMapTransfer? versusTransfer;
@@ -311,6 +312,7 @@ namespace osu.Game.OsuSR.Screens
             VersusDraft.Value = settings.VersusDraft;
             VersusName.Value = settings.VersusName;
             VersusAddress.Value = settings.VersusAddress;
+            VersusRelayUrl.Value = string.IsNullOrWhiteSpace(settings.VersusRelayUrl) ? VersusRelay.DEFAULT_URL : settings.VersusRelayUrl;
 
             var restoredSkillsets = startingSkillsets ?? settings.ParsedSkillsets.ToArray();
 
@@ -515,6 +517,11 @@ namespace osu.Game.OsuSR.Screens
                                                         LabelText = "Code du salon de l'hôte (l'hôte y colle le code de l'invité si besoin)",
                                                         Current = VersusAddress,
                                                     },
+                                                    new SettingsTextBox
+                                                    {
+                                                        LabelText = "Relais de secours (wss://…, le même chez les deux joueurs ; vide = pas de relais)",
+                                                        Current = VersusRelayUrl,
+                                                    },
                                                     versusHostButton = new RoundedButton
                                                     {
                                                         RelativeSizeAxes = Axes.X,
@@ -716,6 +723,7 @@ namespace osu.Game.OsuSR.Screens
             MixMode.BindValueChanged(_ => updateSkillsets());
             VersusName.BindValueChanged(_ => saveSettings());
             VersusAddress.BindValueChanged(_ => saveSettings());
+            VersusRelayUrl.BindValueChanged(_ => saveSettings());
 
             VersusEnabled.BindValueChanged(v =>
             {
@@ -884,6 +892,7 @@ namespace osu.Game.OsuSR.Screens
             settings.VersusDraft = VersusDraft.Value;
             settings.VersusName = VersusName.Value;
             settings.VersusAddress = VersusAddress.Value;
+            settings.VersusRelayUrl = VersusRelayUrl.Value;
             settings.Save(storage);
         }
 
@@ -1767,6 +1776,7 @@ namespace osu.Game.OsuSR.Screens
                                                     .Filter($"{nameof(BeatmapInfo.Ruleset)}.{nameof(RulesetInfo.ShortName)} == $0 AND {nameof(BeatmapInfo.Hidden)} == false", osuRuleset.ShortName)
                                                     .AsEnumerable().Select(b => b.MD5Hash).Where(h => !string.IsNullOrEmpty(h)).Distinct().ToList()));
 
+            created.RelayUrl = VersusRelayUrl.Value;
             created.StateChanged += () => Schedule(onVersusStateChanged);
             created.ConfigReceived += config => Schedule(() => startVersusAsGuest(config));
             created.OpponentFinished += () => Schedule(() =>
@@ -2036,7 +2046,7 @@ namespace osu.Game.OsuSR.Screens
             var currentVersus = versus;
             bool versusHost = currentVersus is { Role: VersusRole.Host };
             bool versusGuest = currentVersus is { Role: VersusRole.Guest } && versusConfig != null;
-            bool sendMissing = versusHost && VersusSendMissingMaps.Value && versusTransfer != null;
+            bool sendMissing = versusHost && VersusSendMissingMaps.Value && versusTransfer != null && !currentVersus!.IsRelayed; // OSU SR: maps never go through the relay
             versusPlaying = versusHost || versusGuest;
             versusLastScore = null;
 
