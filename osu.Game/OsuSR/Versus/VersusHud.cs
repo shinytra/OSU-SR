@@ -20,6 +20,7 @@ namespace osu.Game.OsuSR.Versus
         private readonly Func<VersusScore> localScore;
         private OsuSpriteText opponentText = null!;
         private OsuSpriteText gapText = null!;
+        private OsuSpriteText modeText = null!;
         private OsuColour colours = null!;
 
         public VersusHud(VersusSession session, Func<VersusScore> localScore)
@@ -56,6 +57,7 @@ namespace osu.Game.OsuSR.Versus
                     {
                         opponentText = new OsuSpriteText { Font = OsuFont.Default.With(size: 18, weight: FontWeight.SemiBold) },
                         gapText = new OsuSpriteText { Font = OsuFont.Default.With(size: 16) },
+                        modeText = new OsuSpriteText { Font = OsuFont.Default.With(size: 16), Colour = Color4.Yellow },
                     }
                 }
             };
@@ -66,6 +68,11 @@ namespace osu.Game.OsuSR.Versus
             base.Update();
 
             string name = session.OpponentName ?? "Adversaire";
+            var referee = session.Referee;
+
+            modeText.Text = session.Verdict is { } verdict
+                ? $"{verdict.Describe(session.Role == VersusRole.Host)} : {verdict.Reason}"
+                : referee?.Summary ?? string.Empty;
             var opponent = session.OpponentFinal ?? session.OpponentScore;
 
             if (!session.IsConnected && session.OpponentFinal == null)
@@ -82,7 +89,9 @@ namespace osu.Game.OsuSR.Versus
                 return;
             }
 
-            opponentText.Text = $"{name} : {opponent.Score:N0} · {opponent.Combo}x · {opponent.Accuracy:P2}{(session.OpponentFinal != null ? " (terminé)" : string.Empty)}";
+            opponentText.Text = $"{name} : {opponent.Score:N0} · {opponent.Combo}x · {opponent.Accuracy:P2}"
+                              + (referee?.Mode == VersusMode.Survival ? $" · PV {opponent.Health:P0}" : string.Empty)
+                              + (session.OpponentFinal != null ? " (terminé)" : string.Empty);
 
             long gap = localScore().Score - opponent.Score;
             gapText.Text = gap == 0 ? "Égalité" : gap > 0 ? $"Tu mènes de {gap:N0}" : $"Tu es derrière de {-gap:N0}";

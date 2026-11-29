@@ -9,6 +9,7 @@ using Newtonsoft.Json.Converters;
 using osu.Framework.Logging;
 using osu.Framework.Platform;
 using osu.Game.Online.API;
+using osu.Game.OsuSR.Versus;
 
 namespace osu.Game.OsuSR
 {
@@ -53,6 +54,11 @@ namespace osu.Game.OsuSR
         public bool VersusSendMissingMaps { get; set; }
 
         public string VersusName { get; set; } = "Joueur";
+        public VersusMode VersusMode { get; set; }
+        public int VersusRoundsToWin { get; set; } = 2;
+        public VersusRoundMetric VersusRoundMetric { get; set; }
+        public double VersusGuestHandicap { get; set; } = 1;
+        public bool VersusDraft { get; set; }
         public string VersusAddress { get; set; } = string.Empty;
 
         /// <summary>With several skillsets: alternate between them, or play parts that hold all of them (see <see cref="SkillsetMixMode"/>).</summary>

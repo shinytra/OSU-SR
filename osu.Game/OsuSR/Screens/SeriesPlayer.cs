@@ -77,6 +77,10 @@ namespace osu.Game.OsuSR.Screens
         private bool started;
         private bool finishing;
         private int adaptedParts;
+        private int reportedParts;
+        private long reportedScore;
+        private bool diedReported;
+        private bool naturalEnd;
 
         private OsuSpriteText feedbackText = null!;
         private OsuSpriteText partInfoText = null!;
@@ -177,6 +181,7 @@ namespace osu.Game.OsuSR.Screens
             MaxCombo = ScoreProcessor.HighestCombo.Value,
             Accuracy = ScoreProcessor.Accuracy.Value,
             Part = Math.Max(0, shownPart),
+            Health = HealthProcessor.Health.Value,
         };
 
         /// <summary>Sends the score to the opponent a few times per second.</summary>
@@ -228,6 +233,11 @@ namespace osu.Game.OsuSR.Screens
             double time = GameplayClockContainer.CurrentTime;
 
             reportToOpponent();
+            updateVersus(time);
+
+            if (finishing)
+                return;
+
             updatePartInfo(time);
             adaptDifficulty(time);
             addNextPart(time);
@@ -236,6 +246,54 @@ namespace osu.Game.OsuSR.Screens
 
             // A series that ends: finish once the last part is over and the feed has nothing more.
             if (feed.Exhausted && time > slots[^1].EndTime + SeriesTimeline.FINAL_FADE_OUT)
+            {
+                finishing = true;
+                naturalEnd = true;
+                finish();
+            }
+        }
+
+        /// <summary>How much harder each part gets in survival (stars added to the range of the next ones).</summary>
+        public const double SURVIVAL_STEP = 0.25;
+
+        /// <summary>
+        /// Versus: tells the referee how each part went once it is over, follows health (survival) and the scores (tug of war),
+        /// and ends the play as soon as the game is decided.
+        /// </summary>
+        private void updateVersus(double time)
+        {
+            if (versus?.Referee is not { } referee)
+                return;
+
+            while (reportedParts < parts.Count && time > slots[reportedParts].EndTime + 700)
+            {
+                var part = stats[reportedParts];
+
+                if (part.Maximum > 0)
+                {
+                    long gained = Math.Max(0, part.ScoreAtEnd - reportedScore);
+                    reportedScore = Math.Max(reportedScore, part.ScoreAtEnd);
+                    versus.SendPartResult(new PartResult { Part = reportedParts, Accuracy = part.Numeric / part.Maximum, Score = gained });
+                }
+
+                reportedParts++;
+
+                // The longer it lasts, the harder it gets.
+                if (referee.Mode == VersusMode.Survival)
+                    feed.StarOffset += SURVIVAL_STEP;
+            }
+
+            if (referee.Mode == VersusMode.Survival && !diedReported && HealthProcessor.Health.Value <= 0.001)
+            {
+                diedReported = true;
+                versus.SendDied();
+            }
+
+            if (referee.Mode == VersusMode.TugOfWar && versus.OpponentScore is { } theirs)
+                referee.Tick(Time.Current, ScoreProcessor.TotalScore.Value, theirs.Score);
+
+            // Decided: the game is over for both, whatever is left of the series.
+            if (versus.Verdict != null && !finishing)
             {
                 finishing = true;
                 finish();
@@ -438,7 +496,14 @@ namespace osu.Game.OsuSR.Screens
             stopMusic();
 
             FinalScore = ScoreProcessor.TotalScore.Value;
-            versus?.SendFinal(currentScore());
+
+            if (versus != null)
+            {
+                var final = currentScore();
+                final.Completed = naturalEnd || versus.Verdict != null;
+                versus.SendFinal(final);
+            }
+
 
             // Leaving early still gives the results of the parts played so far.
             if (Results.Count == 0)

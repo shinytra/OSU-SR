@@ -59,11 +59,14 @@ namespace osu.Game.OsuSR
         public double StarOffset
         {
             get => Volatile.Read(ref starOffset);
-            set => Volatile.Write(ref starOffset, Math.Clamp(value, -MAXIMUM_STAR_OFFSET, MAXIMUM_STAR_OFFSET));
+            set => Volatile.Write(ref starOffset, Math.Clamp(value, -MaximumOffset, MaximumOffset));
         }
 
         /// <summary>The farthest the adaptive difficulty goes from the chosen star range (stars).</summary>
         public const double MAXIMUM_STAR_OFFSET = 1;
+
+        /// <summary>The farthest the offset may go from the chosen range. More than the default for a survival game, which gets harder and harder.</summary>
+        public double MaximumOffset { get; set; } = MAXIMUM_STAR_OFFSET;
 
         private double starOffset;
 
