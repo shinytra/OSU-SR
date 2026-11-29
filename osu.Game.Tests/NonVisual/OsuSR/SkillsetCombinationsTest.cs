@@ -3,6 +3,7 @@
 
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using NUnit.Framework;
 using osu.Framework.Testing;
 using osu.Game.OsuSR;
@@ -327,6 +328,49 @@ namespace osu.Game.Tests.NonVisual.OsuSR
                 new Dictionary<Skillset, double> { [Skillset.Jumps] = 5, [Skillset.Alt] = 6.5 });
 
             Assert.That(SkillsetCombinations.PlayableAs(fewJumps, new[] { Skillset.Alt }), Is.EqualTo(Skillset.Alt));
+        }
+
+        [Test]
+        public void TestPlayedMinimumShareCanOnlyRaiseTheIndexFloor()
+        {
+            // No setting: each skillset's own.
+            foreach (var skillset in System.Enum.GetValues<Skillset>())
+                Assert.That(SkillsetCombinations.PlayedMinimumShare(skillset, 0, null), Is.EqualTo(SkillsetCombinations.MinimumShare(skillset)), skillset.ToString());
+
+            // Lower than a skillset's own: its own (the index has nothing under it).
+            Assert.That(SkillsetCombinations.PlayedMinimumShare(Skillset.Streams, 0.5, null), Is.EqualTo(SkillsetCombinations.MinimumShare(Skillset.Streams)));
+            Assert.That(SkillsetCombinations.PlayedMinimumShare(Skillset.FingerControl, 0.5, null), Is.EqualTo(0.5));
+
+            // The higher of the global and the skillset's own setting, up to the maximum.
+            var overrides = new Dictionary<Skillset, double> { [Skillset.Bursts] = 0.8 };
+            Assert.That(SkillsetCombinations.PlayedMinimumShare(Skillset.Bursts, 0.7, overrides), Is.EqualTo(0.8));
+            Assert.That(SkillsetCombinations.PlayedMinimumShare(Skillset.Jumps, 0.7, overrides), Is.EqualTo(0.7));
+            Assert.That(SkillsetCombinations.PlayedMinimumShare(Skillset.Jumps, 1, overrides), Is.EqualTo(SkillsetCombinations.MAXIMUM_SHARE_SETTING));
+
+            // Property skillsets keep their own.
+            Assert.That(SkillsetCombinations.PlayedMinimumShare(Skillset.Tech, 0.8, null), Is.EqualTo(SkillsetCombinations.MinimumShare(Skillset.Tech)));
+        }
+
+        [Test]
+        public void TestPlayedShareFiltersParts()
+        {
+            var bursts = part(new[] { Skillset.Bursts },
+                new Dictionary<Skillset, double> { [Skillset.Bursts] = 0.68, [Skillset.Jumps] = 0.2 },
+                new Dictionary<Skillset, double> { [Skillset.Bursts] = 6 });
+
+            var defaults = System.Enum.GetValues<Skillset>().ToDictionary(s => s, s => SkillsetCombinations.PlayedMinimumShare(s, 0, null));
+            var strict = System.Enum.GetValues<Skillset>().ToDictionary(s => s, s => SkillsetCombinations.PlayedMinimumShare(s, 0.75, null));
+
+            Assert.That(SkillsetCombinations.HasPlayedShare(bursts, defaults), Is.True);
+            Assert.That(SkillsetCombinations.HasPlayedShare(bursts, strict), Is.False);
+
+            // A part played for another skillset is checked on that skillset's share.
+            var foundForJumps = bursts with { Skillset = Skillset.Jumps, Purity = 0.2 };
+            Assert.That(SkillsetCombinations.HasPlayedShare(SkillsetCombinations.PlayedAs(foundForJumps, Skillset.Bursts), defaults), Is.True);
+            Assert.That(SkillsetCombinations.HasPlayedShare(SkillsetCombinations.PlayedAs(foundForJumps, Skillset.Bursts), strict), Is.False);
+
+            // A part the player made has no shares: it is the player's choice.
+            Assert.That(SkillsetCombinations.HasPlayedShare(bursts with { Shares = new Dictionary<Skillset, double>() }, strict), Is.True);
         }
 
         [Test]

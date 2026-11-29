@@ -69,6 +69,26 @@ namespace osu.Game.OsuSR
         /// <summary>Streams are played as long segments (endurance, 20 to 30 s), instead of the usual ones.</summary>
         public bool LongStreams { get; set; }
 
+        /// <summary>
+        /// Minimum share (0 to 1) of the played part that is the skillset it is played for, for every note skillset; 0 keeps each skillset's own
+        /// (see <see cref="SkillsetCombinations.PlayedMinimumShare"/>). Files from before it have none: the defaults.
+        /// </summary>
+        public double MinimumSkillsetShare { get; set; }
+
+        /// <summary>The same, per skillset (by name), on top of <see cref="MinimumSkillsetShare"/>. A skillset that isn't there has none.</summary>
+        public Dictionary<string, double> SkillsetMinimumShares { get; set; } = new Dictionary<string, double>();
+
+        /// <summary>The minimum share of every skillset with these settings (see <see cref="SkillsetCombinations.PlayedMinimumShare"/>).</summary>
+        public IReadOnlyDictionary<Skillset, double> MinimumShares()
+        {
+            var overrides = SkillsetMinimumShares.Select(p => (Ok: Enum.TryParse<Skillset>(p.Key, out var parsed) && Enum.IsDefined(parsed), Skillset: parsed, p.Value))
+                                                 .Where(p => p.Ok)
+                                                 .GroupBy(p => p.Skillset)
+                                                 .ToDictionary(g => g.Key, g => g.Last().Value);
+
+            return Enum.GetValues<Skillset>().ToDictionary(s => s, s => SkillsetCombinations.PlayedMinimumShare(s, MinimumSkillsetShare, overrides));
+        }
+
         /// <summary>The skillsets, without the names that are not (or no longer) skillsets.</summary>
         public IEnumerable<Skillset> ParsedSkillsets => Skillsets.Select(s => (Ok: Enum.TryParse<Skillset>(s, out var parsed) && Enum.IsDefined(parsed), Skillset: parsed))
                                                                  .Where(p => p.Ok)

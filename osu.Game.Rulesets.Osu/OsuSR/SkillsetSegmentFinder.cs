@@ -587,6 +587,8 @@ namespace osu.Game.Rulesets.Osu.OsuSR
         /// <summary>Share of the played notes (with pre-drop and post-drop) that a note skillset keeps, see <see cref="SkillsetCombinations.PLAYED_MIN_SHARE"/>.</summary>
         public double PlayedMinimumShare { get; init; } = SkillsetCombinations.PLAYED_MIN_SHARE;
 
+        public IReadOnlyDictionary<Skillset, double> PlayedMinimumShares { get; set; } = new Dictionary<Skillset, double>();
+
         /// <summary>A gap between two objects at least this long (ms) is a break: a pre-drop or post-drop doesn't run through it.</summary>
         public const double BREAK_GAP = 3_000;
 
@@ -614,7 +616,7 @@ namespace osu.Game.Rulesets.Osu.OsuSR
             double floor = Math.Min(segment.Long ? longMinimumPurity : minimumPurityFor(segment.Skillset), current);
             double minimumPurity = segment.Mixed ? SkillsetCombinations.COMBO_MIN_SHARE
                 : SkillsetCombinations.PROPERTY_SKILLSETS.Contains(segment.Skillset) ? floor
-                : Math.Max(floor, Math.Max(current - ExtensionMaxPurityLoss, Math.Min(PlayedMinimumShare, current)));
+                : Math.Max(floor, Math.Max(current - ExtensionMaxPurityLoss, Math.Min(Math.Max(PlayedMinimumShare, PlayedMinimumShares.GetValueOrDefault(segment.Skillset)), current)));
 
             // The skillsets that can't become a real part of the segment: extending must not add a skillset the player may not have picked.
             var foreign = SkillsetCombinations.LABEL_SKILLSETS.Where(l => !segment.Labels.Contains(l) && sums[l].Purity(first, last) < SignificantShare).ToList();
