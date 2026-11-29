@@ -22,8 +22,9 @@ namespace osu.Game.OsuSR
         /// 6: new skillset list (no flow aim, high AR, stamina or mixed skillsets; bursts apart from alt), long and mixed segments, shares per skillset.
         /// 7: more segments per map for the scarce skillsets (see <see cref="SkillsetCombinations.SegmentsPerMap"/>).
         /// 8: tech, low AR and reading detected and rated again (whole-part star rating, looser triggers), skillsets' notes rated with the move into them.
+        /// 9: finger control only on varied rhythms (triplets, syncopation, rhythm changes among 3+ gaps), never on wide jumps or in bursts; more of its parts per map.
         /// </remarks>
-        public const int VERSION = 8;
+        public const int VERSION = 9;
 
         private const string directory = "osu-sr";
         private const string cache_file = "segment-cache.json";

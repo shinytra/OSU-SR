@@ -319,6 +319,103 @@ namespace osu.Game.Rulesets.Osu.Tests.OsuSR
         }
 
         [Test]
+        public void TestWideJumpsWithVariedRhythmAreNotFingerControl()
+        {
+            // Jumps between the corners, with 1/2, 3/4 and 1/1 gaps: every rhythm change is on a wide jump, where aim is the difficulty.
+            double[] gaps = { beat / 2, beat / 2, beat, beat / 2, beat * 3 / 4, beat / 2, beat };
+            var corners = new[] { new Vector2(100, 80), new Vector2(400, 80), new Vector2(400, 300), new Vector2(100, 300) };
+            var objects = new List<HitObject>();
+            double time = 0;
+
+            for (int i = 0; i < 120; i++, time += gaps[i % gaps.Length])
+                objects.Add(circle(time, corners[i % 4]));
+
+            var profile = finder.Analyse(createBeatmap(objects));
+
+            Assert.That(profile.Notes.Count(n => n.Pattern.HasFlag(NotePattern.FingerControl)), Is.Zero);
+            Assert.That(profile.Notes.Count(n => n.Pattern.HasFlag(NotePattern.Jump)), Is.GreaterThan(profile.Notes.Count * 0.9));
+            Assert.That(finder.FindSegments(profile, Skillset.FingerControl), Is.Empty);
+            Assert.That(finder.FindSegments(profile, Skillset.Jumps), Is.Not.Empty);
+        }
+
+        [Test]
+        public void TestBurstsAreNotFingerControl()
+        {
+            // 5-note bursts a beat apart: the rhythm goes from 1/4 to 1/1 at every burst, which is what a burst part is, not a rhythm to control.
+            var objects = new List<HitObject>();
+
+            for (int i = 0; i < 20; i++)
+                objects.AddRange(stream(i * 2 * beat, 5, spacing: 20));
+
+            var profile = finder.Analyse(createBeatmap(objects));
+
+            Assert.That(profile.Notes.Any(n => n.Pattern.HasFlag(NotePattern.FingerControl)), Is.False);
+            Assert.That(finder.FindSegments(profile, Skillset.FingerControl), Is.Empty);
+        }
+
+        [TestCase("1124896")]
+        [TestCase("2593923")]
+        public void TestJumpMapsHaveNoFingerControlParts(string name)
+        {
+            // Jump maps (1/2 jumps, 1/1 at phrase ends, a few bursts): every rhythm change used to be finger control, and their jump parts were found for it.
+            var profile = finder.Analyse(GetBeatmap(name));
+
+            Assert.That(profile.Notes.Count(n => n.Pattern.HasFlag(NotePattern.FingerControl)), Is.LessThan(profile.Notes.Count * 0.05));
+            Assert.That(profile.Notes.Any(n => n.Pattern.HasFlag(NotePattern.FingerControl) && n.Pattern.HasFlag(NotePattern.Jump)), Is.False);
+            Assert.That(finder.FindSegments(profile, Skillset.FingerControl), Is.Empty);
+            Assert.That(finder.FindSegments(profile, Skillset.Jumps), Is.Not.Empty);
+        }
+
+        [Test]
+        public void TestVariedRhythmAtLowSpacingIsFingerControl()
+        {
+            // Close notes with 1/2, 3/4 and 1/1 gaps (notes landing between beats): the rhythm is the difficulty.
+            double[] gaps = { beat / 2, beat * 3 / 4, beat / 2, beat * 3 / 4, beat, beat / 2 };
+            var objects = new List<HitObject>();
+            double time = 0;
+
+            for (int i = 0; i < 120; i++, time += gaps[i % gaps.Length])
+                objects.Add(circle(time, new Vector2(200 + i % 2 * 45, 192)));
+
+            var beatmap = createBeatmap(objects);
+            var notes = finder.Analyse(beatmap).Notes;
+
+            Assert.That(notes.Count(n => n.Pattern.HasFlag(NotePattern.FingerControl)), Is.GreaterThan(notes.Count * 0.5));
+            Assert.That(notes.Any(n => n.Pattern.HasFlag(NotePattern.Jump)), Is.False);
+
+            var segments = finder.FindRefinedSegments(beatmap, new[] { Skillset.FingerControl, Skillset.Jumps }, 3);
+            Assert.That(segments[Skillset.FingerControl], Is.Not.Empty);
+
+            foreach (var segment in segments[Skillset.FingerControl].Where(s => !s.Mixed))
+                Assert.That(SkillsetCombinations.PlayableAs(segment, new[] { Skillset.FingerControl }), Is.EqualTo(Skillset.FingerControl), segment.ToString());
+        }
+
+        [Test]
+        public void TestTripletsAreFingerControl()
+        {
+            // 1/2 notes with 1/3 triplets in between (111 ms at 180 BPM: slower than a stream), close together.
+            var objects = new List<HitObject>();
+            double time = 0;
+
+            for (int bar = 0; bar < 24; bar++)
+            {
+                for (int i = 0; i < 2; i++, time += beat / 2)
+                    objects.Add(circle(time, new Vector2(200, 150 + i * 40)));
+
+                for (int i = 0; i < 3; i++, time += beat / 3)
+                    objects.Add(circle(time, new Vector2(260 + i * 30, 192)));
+
+                time += beat / 3;
+            }
+
+            var notes = finder.Analyse(createBeatmap(objects)).Notes;
+            var triplets = notes.Where(n => Math.Abs(n.BeatFraction - 1.0 / 3) < 0.01).ToList();
+
+            Assert.That(triplets, Is.Not.Empty);
+            Assert.That(triplets.All(n => n.Pattern.HasFlag(NotePattern.FingerControl)));
+        }
+
+        [Test]
         public void TestSlowFlowingJumpsAreJumps()
         {
             // 1/2 notes going around a big circle at 180 BPM: flowing, but slow enough to single-tap: jumps (flow aim is no skillset any more).

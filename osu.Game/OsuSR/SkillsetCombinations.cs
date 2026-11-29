@@ -196,7 +196,8 @@ namespace osu.Game.OsuSR
         /// </summary>
         public static readonly IReadOnlyList<Skillset> SCARCE_SKILLSETS = new[]
         {
-            Skillset.SpacedStreams, Skillset.Alt, Skillset.Tech, Skillset.Sliders, Skillset.LowAr, Skillset.Reading,
+            // OSU SR: finger control is scarce since it only labels varied rhythms, not every rhythm change of jump and burst maps (cache version 9).
+            Skillset.SpacedStreams, Skillset.Alt, Skillset.FingerControl, Skillset.Tech, Skillset.Sliders, Skillset.LowAr, Skillset.Reading,
         };
 
         /// <summary>How many more parts per map the <see cref="SCARCE_SKILLSETS"/> get. Each part of a map is analysed and rated, so this stays small.</summary>
