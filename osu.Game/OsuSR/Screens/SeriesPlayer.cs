@@ -18,6 +18,7 @@ using osu.Framework.Screens;
 using osu.Game.Beatmaps;
 using osu.Game.Graphics;
 using osu.Game.Graphics.Sprites;
+using osu.Game.OsuSR.Versus;
 using osu.Game.Rulesets.Judgements;
 using osu.Game.Rulesets.Objects;
 using osu.Game.Rulesets.Objects.Types;
@@ -62,6 +63,8 @@ namespace osu.Game.OsuSR.Screens
         private readonly SeriesFeed feed;
         private readonly SegmentFeedbackStore? feedback;
         private readonly bool adaptive;
+        private readonly VersusSession? versus;
+        private double lastScoreSent = double.MinValue;
         private readonly HashSet<int> reported = new HashSet<int>();
 
         private readonly List<Track> tracks = new List<Track>();
@@ -89,6 +92,9 @@ namespace osu.Game.OsuSR.Screens
         /// <summary>Results of the parts played, in order. Set when the player ends (and also when it is left early, for the parts played).</summary>
         public IReadOnlyList<SegmentResult> Results { get; private set; } = Array.Empty<SegmentResult>();
 
+        /// <summary>The total score at the end (or when the player was left).</summary>
+        public long FinalScore { get; private set; }
+
         /// <summary>Current time of the gameplay clock (ms), on the series timeline.</summary>
         public double CurrentGameplayTime => GameplayClockContainer.CurrentTime;
 
@@ -99,7 +105,9 @@ namespace osu.Game.OsuSR.Screens
         /// <param name="feed">Where the next parts come from.</param>
         /// <param name="feedback">Where "wrongly classified" reports go. Reports are ignored when null.</param>
         /// <param name="adaptive">Whether the difficulty of the next parts follows how well the player did on the last ones.</param>
-        public SeriesPlayer(ISkillsetSegmentFinder finder, IBeatmap composite, SeriesPart first, SeriesSlot firstSlot, SeriesFeed feed, SegmentFeedbackStore? feedback = null, bool adaptive = false)
+        /// <param name="versus">The versus game this series is part of: the score is sent to the opponent and theirs is shown.</param>
+        public SeriesPlayer(ISkillsetSegmentFinder finder, IBeatmap composite, SeriesPart first, SeriesSlot firstSlot, SeriesFeed feed, SegmentFeedbackStore? feedback = null, bool adaptive = false,
+                            VersusSession? versus = null)
             : base(new PlayerConfiguration
             {
                 ShowResults = false,
@@ -112,6 +120,7 @@ namespace osu.Game.OsuSR.Screens
             this.feed = feed;
             this.feedback = feedback;
             this.adaptive = adaptive;
+            this.versus = versus;
 
             parts = new List<SeriesPart> { first };
             slots = new List<SeriesSlot> { firstSlot };
@@ -156,6 +165,28 @@ namespace osu.Game.OsuSR.Screens
             });
 
             ScoreProcessor.NewJudgement += onJudgement;
+
+            if (versus != null)
+                AddInternal(new VersusHud(versus, currentScore));
+        }
+
+        private VersusScore currentScore() => new VersusScore
+        {
+            Score = ScoreProcessor.TotalScore.Value,
+            Combo = ScoreProcessor.Combo.Value,
+            MaxCombo = ScoreProcessor.HighestCombo.Value,
+            Accuracy = ScoreProcessor.Accuracy.Value,
+            Part = Math.Max(0, shownPart),
+        };
+
+        /// <summary>Sends the score to the opponent a few times per second.</summary>
+        private void reportToOpponent()
+        {
+            if (versus == null || Time.Current - lastScoreSent < 150)
+                return;
+
+            lastScoreSent = Time.Current;
+            versus.SendScore(currentScore());
         }
 
         private void onJudgement(JudgementResult result)
@@ -196,6 +227,7 @@ namespace osu.Game.OsuSR.Screens
 
             double time = GameplayClockContainer.CurrentTime;
 
+            reportToOpponent();
             updatePartInfo(time);
             adaptDifficulty(time);
             addNextPart(time);
@@ -404,6 +436,9 @@ namespace osu.Game.OsuSR.Screens
         {
             feed.Dispose();
             stopMusic();
+
+            FinalScore = ScoreProcessor.TotalScore.Value;
+            versus?.SendFinal(currentScore());
 
             // Leaving early still gives the results of the parts played so far.
             if (Results.Count == 0)
