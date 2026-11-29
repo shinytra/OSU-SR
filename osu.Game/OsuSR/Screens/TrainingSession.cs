@@ -56,6 +56,9 @@ namespace osu.Game.OsuSR.Screens
         private const int max_attempts = 150;
 
         /// <summary>How many of the last maps played are avoided in a series, so it doesn't come back to the same few.</summary>
+        /// <summary>Survival: how many stars harder than the chosen range the parts may get.</summary>
+        private const double survival_star_reach = 4;
+
         private const int recent_maps_to_avoid = 6;
 
         /// <summary>How much of the build-up before the hard part (the pre-drop) a series part includes at most (ms).</summary>
@@ -164,6 +167,17 @@ namespace osu.Game.OsuSR.Screens
 
         /// <summary>WIP: the host sends the maps the guest doesn't have, during the series.</summary>
         public readonly BindableBool VersusSendMissingMaps = new BindableBool();
+
+        public readonly Bindable<VersusMode> VersusModeSetting = new Bindable<VersusMode>();
+        public readonly Bindable<VersusRoundMetric> VersusMetric = new Bindable<VersusRoundMetric>();
+        public readonly BindableInt VersusRoundsToWin = new BindableInt(2) { MinValue = 1, MaxValue = 5 };
+        public readonly BindableDouble VersusGuestHandicap = new BindableDouble(1) { MinValue = 0.5, MaxValue = 1.5, Precision = 0.05 };
+        public readonly BindableBool VersusDraft = new BindableBool();
+
+        private Skillset[]? draftSkillsets;
+        private FillFlowContainer versusRoundsOptions = null!;
+        private FillFlowContainer draftPanel = null!;
+        private OsuSpriteText draftText = null!;
 
         public readonly Bindable<string> VersusName = new Bindable<string>("Joueur");
         public readonly Bindable<string> VersusAddress = new Bindable<string>(string.Empty);
@@ -286,6 +300,11 @@ namespace osu.Game.OsuSR.Screens
             LongStreams.Value = settings.LongStreams;
             VersusEnabled.Value = versusScreen;
             VersusSendMissingMaps.Value = settings.VersusSendMissingMaps;
+            VersusModeSetting.Value = settings.VersusMode;
+            VersusMetric.Value = settings.VersusRoundMetric;
+            VersusRoundsToWin.Value = settings.VersusRoundsToWin;
+            VersusGuestHandicap.Value = settings.VersusGuestHandicap;
+            VersusDraft.Value = settings.VersusDraft;
             VersusName.Value = settings.VersusName;
             VersusAddress.Value = settings.VersusAddress;
 
@@ -486,6 +505,55 @@ namespace osu.Game.OsuSR.Screens
                                                         LabelText = "Code du salon de l'hôte (l'hôte y colle le code de l'invité si besoin)",
                                                         Current = VersusAddress,
                                                     },
+                                                    new SettingsEnumDropdown<VersusMode>
+                                                    {
+                                                        LabelText = "Mode de victoire (choisi par l'hôte)",
+                                                        Current = VersusModeSetting,
+                                                    },
+                                                    versusRoundsOptions = new FillFlowContainer
+                                                    {
+                                                        RelativeSizeAxes = Axes.X,
+                                                        AutoSizeAxes = Axes.Y,
+                                                        Direction = FillDirection.Vertical,
+                                                        Spacing = new Vector2(0, 10),
+                                                        Children = new Drawable[]
+                                                        {
+                                                            new SettingsSlider<int>
+                                                            {
+                                                                LabelText = "Manches pour gagner (2 = meilleur des 3, 3 = des 5…)",
+                                                                Current = VersusRoundsToWin,
+                                                            },
+                                                            new SettingsEnumDropdown<VersusRoundMetric>
+                                                            {
+                                                                LabelText = "Une manche se gagne à la",
+                                                                Current = VersusMetric,
+                                                            },
+                                                        }
+                                                    },
+                                                    new SettingsSlider<double>
+                                                    {
+                                                        LabelText = "Handicap : multiplicateur du score et de la précision de l'invité",
+                                                        Current = VersusGuestHandicap,
+                                                        KeyboardStep = 0.05f,
+                                                    },
+                                                    new SettingsCheckbox
+                                                    {
+                                                        LabelText = "Draft : bannir des skillsets à tour de rôle avant de jouer",
+                                                        Current = VersusDraft,
+                                                    },
+                                                    draftPanel = new FillFlowContainer
+                                                    {
+                                                        RelativeSizeAxes = Axes.X,
+                                                        AutoSizeAxes = Axes.Y,
+                                                        Direction = FillDirection.Vertical,
+                                                        Spacing = new Vector2(0, 6),
+                                                        Alpha = 0,
+                                                        Child = draftText = new OsuSpriteText
+                                                        {
+                                                            Font = OsuFont.Default.With(size: 16, weight: FontWeight.SemiBold),
+                                                            Colour = colours.Yellow,
+                                                        },
+                                                    },
                                                     new SettingsCheckbox
                                                     {
                                                         LabelText = "Hôte : envoyer les maps manquantes à l'adversaire (WIP)",
@@ -562,7 +630,7 @@ namespace osu.Game.OsuSR.Screens
                                             {
                                                 RelativeSizeAxes = Axes.X,
                                                 Text = "Commencer",
-                                                Action = startSession,
+                                                Action = startPressed,
                                             },
                                         }
                                     },
@@ -613,8 +681,18 @@ namespace osu.Game.OsuSR.Screens
             MaximumDuration.BindValueChanged(_ => saveSettings());
             SessionMinutes.BindValueChanged(_ => saveSettings());
 
-            foreach (var option in new[] { PreferTaggedMaps, MatchBpm, SeriesMode, InfiniteMode, IncludeUnknownStatus, AdaptiveDifficulty, LongStreams, VersusEnabled, VersusSendMissingMaps })
+            foreach (var option in new[] { PreferTaggedMaps, MatchBpm, SeriesMode, InfiniteMode, IncludeUnknownStatus, AdaptiveDifficulty, LongStreams, VersusEnabled, VersusSendMissingMaps, VersusDraft })
                 option.BindValueChanged(_ => saveSettings());
+
+            VersusModeSetting.BindValueChanged(v =>
+            {
+                versusRoundsOptions.Alpha = v.NewValue == VersusMode.Rounds ? 1 : 0;
+                saveSettings();
+            }, true);
+
+            VersusMetric.BindValueChanged(_ => saveSettings());
+            VersusRoundsToWin.BindValueChanged(_ => saveSettings());
+            VersusGuestHandicap.BindValueChanged(_ => saveSettings());
 
             MixMode.BindValueChanged(_ => updateSkillsets());
             VersusName.BindValueChanged(_ => saveSettings());
@@ -709,6 +787,11 @@ namespace osu.Game.OsuSR.Screens
             settings.LongStreams = LongStreams.Value;
             settings.VersusEnabled = VersusEnabled.Value;
             settings.VersusSendMissingMaps = VersusSendMissingMaps.Value;
+            settings.VersusMode = VersusModeSetting.Value;
+            settings.VersusRoundMetric = VersusMetric.Value;
+            settings.VersusRoundsToWin = VersusRoundsToWin.Value;
+            settings.VersusGuestHandicap = VersusGuestHandicap.Value;
+            settings.VersusDraft = VersusDraft.Value;
             settings.VersusName = VersusName.Value;
             settings.VersusAddress = VersusAddress.Value;
             settings.Save(storage);
@@ -836,6 +919,7 @@ namespace osu.Game.OsuSR.Screens
                 if (wasVersus)
                 {
                     versusLastScore = seriesPlayer.FinalScore;
+                    versus?.TryConclude(seriesPlayer.FinalScore);
                     lastResultText.Text = versusResultText() ?? string.Empty;
                 }
 
@@ -933,6 +1017,7 @@ namespace osu.Game.OsuSR.Screens
             }
 
             versusConfig = null;
+            draftSkillsets = null;
             restoreMods();
             restoreVolume();
             countdownText.FadeOut(200);
@@ -1595,9 +1680,20 @@ namespace osu.Game.OsuSR.Screens
             created.ConfigReceived += config => Schedule(() => startVersusAsGuest(config));
             created.OpponentFinished += () => Schedule(() =>
             {
-                if (!running && versusLastScore != null)
+                if (!running && versusLastScore is long mine)
+                {
+                    created.TryConclude(mine);
+                    lastResultText.Text = versusResultText() ?? string.Empty;
+                }
+            });
+
+            created.VerdictChanged += () => Schedule(() =>
+            {
+                if (!running)
                     lastResultText.Text = versusResultText() ?? string.Empty;
             });
+
+            created.DraftChanged += () => Schedule(onDraftChanged);
 
             versusTransfer = new VersusMapTransfer(created, storage.GetFullPath(Path.Combine("osu-sr", "versus-maps"), true));
             return created;
@@ -1662,6 +1758,7 @@ namespace osu.Game.OsuSR.Screens
             versusGuestCodeButton.Alpha = versus is { Role: VersusRole.Host, IsConnected: false } ? 1 : 0;
             versusCopyButton.Alpha = versus?.RoomCode != null && !versus.IsConnected ? 1 : 0;
             refreshStartButton();
+            onDraftChanged();
 
             // The opponent left before the start: nobody to wait for.
             if (versus is { IsConnected: false })
@@ -1729,17 +1826,99 @@ namespace osu.Game.OsuSR.Screens
             versusTransfer?.Send(info.MD5Hash, () => open(info.Path), () => open(info.Metadata.AudioFile));
         }
 
+        /// <summary>The start button: for a host with the draft on, the first press starts the draft, and the series starts when it is over.</summary>
+        private void startPressed()
+        {
+            if (versus is { Role: VersusRole.Host, IsConnected: true } host && versusScreen && VersusDraft.Value)
+            {
+                if (host.Draft is { IsFinished: false })
+                    return;
+
+                var pool = SelectedSkillsets.Select(s => s.ToString()).ToList();
+                draftSkillsets = null;
+
+                if (pool.Count >= 3)
+                {
+                    host.StartDraft(pool);
+                    return;
+                }
+            }
+
+            startSession();
+        }
+
+        private void onDraftChanged()
+        {
+            if (versus?.Draft is not { } draft)
+            {
+                draftPanel.Alpha = 0;
+                return;
+            }
+
+            bool myTurn = !draft.IsFinished && draft.HostsTurn == (versus.Role == VersusRole.Host);
+
+            draftPanel.Alpha = 1;
+            draftPanel.RemoveAll(d => d is RoundedButton, true);
+
+            draftText.Text = draft.IsFinished
+                ? "Draft terminé. Skillsets joués : " + string.Join(", ", draft.Remaining.Select(describeSkillset))
+                : myTurn ? "À toi de bannir un skillset :" : "L'adversaire choisit un skillset à bannir…";
+
+            if (!draft.IsFinished)
+            {
+                foreach (string name in draft.Remaining)
+                {
+                    string captured = name;
+
+                    draftPanel.Add(new RoundedButton
+                    {
+                        RelativeSizeAxes = Axes.X,
+                        Text = "Bannir " + describeSkillset(name),
+                        Enabled = { Value = myTurn },
+                        Action = () => versus?.Ban(captured),
+                    });
+                }
+            }
+
+            if (draft.Bans.Count > 0)
+                draftText.Text += "\nBannis : " + string.Join(", ", draft.Bans.Select(describeSkillset));
+
+            // The host starts the series with what is left.
+            if (draft.IsFinished && versus.Role == VersusRole.Host && !running)
+            {
+                draftSkillsets = draft.Remaining.Select(n => Enum.TryParse<Skillset>(n, out var skillset) ? skillset : (Skillset?)null).OfType<Skillset>().ToArray();
+                startSession();
+            }
+        }
+
+        private static string describeSkillset(string name) => Enum.TryParse<Skillset>(name, out var skillset) ? skillset.GetDescription() : name;
+
         private string? versusResultText()
         {
-            var opponent = versus?.OpponentFinal ?? versus?.OpponentScore;
+            if (versus == null)
+                return null;
 
-            if (versus == null || versusLastScore is not long mine || opponent == null)
-                return versusLastScore is long alone ? $"Versus : ton score {alone:N0}." : null;
+            var lines = new List<string>();
+            bool isHost = versus.Role == VersusRole.Host;
+            var opponent = versus.OpponentFinal ?? versus.OpponentScore;
 
-            string verdict = mine > opponent.Score ? "Victoire !" : mine < opponent.Score ? "Défaite." : "Égalité.";
+            if (versus.Referee?.Summary is { Length: > 0 } summary)
+                lines.Add(summary);
 
-            return $"Versus : {mine:N0} contre {versus.OpponentName} {opponent.Score:N0} · {verdict}"
-                   + (versus.OpponentFinal == null ? " (l'adversaire joue encore)" : string.Empty);
+            if (versusLastScore is long mine)
+            {
+                lines.Add(opponent == null
+                    ? $"Versus : ton score {mine:N0}."
+                    : $"Versus : {mine:N0} contre {versus.OpponentName} {opponent.Score:N0}"
+                      + (versus.Config is { GuestHandicap: not 1 } handicap ? $" (handicap de l'invité ×{handicap.GuestHandicap:0.##})" : string.Empty));
+            }
+
+            if (versus.Verdict is { } verdict)
+                lines.Add($"{verdict.Describe(isHost)}{(verdict.Reason.Length > 0 ? " : " + verdict.Reason : string.Empty)}");
+            else if (versusLastScore != null)
+                lines.Add("En attente du résultat (l'adversaire joue encore)…");
+
+            return lines.Count == 0 ? null : string.Join("\n", lines);
         }
 
         #endregion
@@ -1749,7 +1928,7 @@ namespace osu.Game.OsuSR.Screens
             preparationCancellation?.Cancel();
             var cancellation = preparationCancellation = new CancellationTokenSource();
 
-            var skillsets = SelectedSkillsets;
+            var skillsets = draftSkillsets ?? SelectedSkillsets;
             var choice = new SegmentChoice(skillsets, MixMode.Value, LongStreams.Value);
             double min = MinimumStars.Value;
             double max = MaximumStars.Value;
@@ -1779,10 +1958,33 @@ namespace osu.Game.OsuSR.Screens
 
             if (versusHost)
             {
-                versusConfig = new VersusConfig { Mods = SelectedMods.Value.Select(m => new APIMod(m)).ToList(), Infinite = infinite, SeriesLength = seriesLength };
+                var mode = VersusModeSetting.Value;
+
+                // Survival goes on until someone falls, rounds need enough parts to be decided.
+                if (mode == VersusMode.Survival)
+                    infinite = true;
+                else if (mode == VersusMode.Rounds)
+                {
+                    infinite = false;
+                    seriesLength = Math.Max(seriesLength, VersusRoundsToWin.Value * 2 - 1);
+                }
+
+                versusConfig = new VersusConfig
+                {
+                    Mods = SelectedMods.Value.Select(m => new APIMod(m)).ToList(),
+                    Infinite = infinite,
+                    SeriesLength = seriesLength,
+                    Mode = mode,
+                    RoundsToWin = VersusRoundsToWin.Value,
+                    RoundMetric = VersusMetric.Value,
+                    GuestHandicap = VersusGuestHandicap.Value,
+                };
+
                 currentVersus!.StartSeries(versusConfig);
             }
 
+            bool ramp = versusHost && versusConfig!.Mode == VersusMode.Survival;
+            bool usesOffset = adaptive || ramp;
             int partsSent = 0;
             (WorkingBeatmap Beatmap, MapSegment Segment)? reserved = null;
 
@@ -1791,7 +1993,7 @@ namespace osu.Game.OsuSR.Screens
 
             (WorkingBeatmap Beatmap, MapSegment Segment)? find(List<(Guid ID, double Weight, double BPM, string Hash)> candidates, CancellationToken token)
             {
-                double offset = adaptive ? seriesFeed?.StarOffset ?? 0 : 0;
+                double offset = usesOffset ? seriesFeed?.StarOffset ?? 0 : 0;
                 var found = findNextSegment(candidates, choice, Math.Max(0, min + offset), max + offset, matchBpm ? bpm : null, recentMaps, played.ToArray(), wantedDuration, token);
 
                 // Nothing in the shifted range: try the range as chosen, and then without keeping the tempo, before giving up.
@@ -1826,7 +2028,7 @@ namespace osu.Game.OsuSR.Screens
                     return findNextAsGuest(token);
 
                 // With adaptive difficulty the candidates cover the range the offset can reach.
-                double reach = adaptive ? SeriesFeed.MAXIMUM_STAR_OFFSET : 0;
+                double reach = ramp ? survival_star_reach : adaptive ? SeriesFeed.MAXIMUM_STAR_OFFSET : 0;
                 pool ??= loadPool(skillsets, Math.Max(0, min - reach), max + reach, preferTagged, includeUnknown);
 
                 (WorkingBeatmap Beatmap, MapSegment Segment)? found = null;
@@ -1903,6 +2105,10 @@ namespace osu.Game.OsuSR.Screens
 
             var feed = new SeriesFeed(seriesFinder, findNext, infinite ? (SessionMinutes.Value > 0 ? int.MaxValue - 1 : int.MaxValue) : seriesLength);
             seriesFeed = feed;
+
+            if (ramp)
+                feed.MaximumOffset = survival_star_reach;
+
             feed.Start();
 
             statusText.Text = "Préparation du premier passage…";

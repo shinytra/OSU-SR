@@ -27,6 +27,11 @@ namespace osu.Game.OsuSR.Versus
         public const string FILE_CHUNK = "file-chunk";
         public const string FILE_DONE = "file-done";
         public const string FILE_ACK = "file-ack";
+        public const string ROUND = "round";
+        public const string DIED = "died";
+        public const string VERDICT = "verdict";
+        public const string DRAFT_START = "draft-start";
+        public const string DRAFT_BAN = "draft-ban";
         public const string BYE = "bye";
 
         public string Type { get; set; } = string.Empty;
@@ -43,6 +48,14 @@ namespace osu.Game.OsuSR.Versus
         public VersusConfig? Config { get; set; }
         public VersusPart? Part { get; set; }
         public VersusScore? Score { get; set; }
+
+        /// <summary>For <see cref="ROUND"/>: how the sender did on a part.</summary>
+        public PartResult? Result { get; set; }
+
+        public VersusVerdict? Verdict { get; set; }
+
+        /// <summary>For <see cref="DRAFT_START"/>: the skillsets to pick from. For <see cref="DRAFT_BAN"/>: the one banned (one name).</summary>
+        public List<string>? Names { get; set; }
 
         /// <summary>For the file messages: the MD5 of the beatmap the file belongs to.</summary>
         public string? Hash { get; set; }
@@ -64,6 +77,16 @@ namespace osu.Game.OsuSR.Versus
         public List<APIMod> Mods { get; set; } = new List<APIMod>();
         public bool Infinite { get; set; }
         public int SeriesLength { get; set; }
+
+        public VersusMode Mode { get; set; }
+
+        /// <summary>Rounds: how many rounds win the game (2 is a best of 3).</summary>
+        public int RoundsToWin { get; set; } = 2;
+
+        public VersusRoundMetric RoundMetric { get; set; }
+
+        /// <summary>Multiplies the guest's score and accuracy when results are compared (1 = no handicap).</summary>
+        public double GuestHandicap { get; set; } = 1;
     }
 
     /// <summary>One part of the series, in the order they are played.</summary>
@@ -86,5 +109,11 @@ namespace osu.Game.OsuSR.Versus
         public int MaxCombo { get; set; }
         public double Accuracy { get; set; }
         public int Part { get; set; }
+
+        /// <summary>The player's health, 0 to 1.</summary>
+        public double Health { get; set; } = 1;
+
+        /// <summary>For the final score: whether the series was played to its end, or the player left before.</summary>
+        public bool Completed { get; set; }
     }
 }

@@ -96,6 +96,22 @@ namespace osu.Game.OsuSR.Versus
 
         public event Action? OpponentFinished;
 
+        /// <summary>The game was decided (or the draft changed): see <see cref="Verdict"/> and <see cref="Draft"/>.</summary>
+        public event Action? VerdictChanged;
+
+        public event Action? DraftChanged;
+
+        /// <summary>The settings of the series being played.</summary>
+        public VersusConfig? Config { get; private set; }
+
+        /// <summary>Follows the series and decides who wins.</summary>
+        public VersusReferee? Referee { get; private set; }
+
+        public volatile VersusVerdict? Verdict;
+
+        /// <summary>The skillset draft before the series, if there is one.</summary>
+        public volatile VersusDraft? Draft;
+
         /// <summary>The file messages, which <see cref="VersusMapTransfer"/> deals with.</summary>
         public event Action<VersusMessage>? FileMessageReceived;
 
@@ -422,7 +438,33 @@ namespace osu.Game.OsuSR.Versus
 
                 case VersusMessage.CONFIG when Role == VersusRole.Guest && message.Config != null:
                     resetSeries();
+                    beginReferee(message.Config);
                     ConfigReceived?.Invoke(message.Config);
+                    break;
+
+                case VersusMessage.ROUND when message.Result != null:
+                    Referee?.OpponentPartDone(message.Result);
+                    break;
+
+                case VersusMessage.DIED:
+                    Referee?.Died(false);
+                    break;
+
+                case VersusMessage.VERDICT when Role == VersusRole.Guest && message.Verdict != null:
+                    Referee?.Accept(message.Verdict);
+                    Verdict ??= message.Verdict;
+                    VerdictChanged?.Invoke();
+                    break;
+
+                case VersusMessage.DRAFT_START when Role == VersusRole.Guest && message.Names != null:
+                    Draft = new VersusDraft(message.Names);
+                    DraftChanged?.Invoke();
+                    break;
+
+                case VersusMessage.DRAFT_BAN when message.Names is { Count: 1 }:
+                    if (Draft?.TryBan(message.Names[0], Role != VersusRole.Host) == true)
+                        DraftChanged?.Invoke();
+
                     break;
 
                 case VersusMessage.PART when Role == VersusRole.Guest && message.Part?.Segment != null:
@@ -460,6 +502,19 @@ namespace osu.Game.OsuSR.Versus
 
                 case VersusMessage.FINAL when message.Score != null:
                     OpponentScore = OpponentFinal = message.Score;
+
+                    // Left before the end: the other player wins by forfeit.
+                    if (!message.Score.Completed && Verdict == null && Referee != null)
+                    {
+                        if (Role == VersusRole.Host)
+                            Referee.OpponentForfeited();
+                        else
+                        {
+                            Verdict = new VersusVerdict { Winner = "guest", Reason = "l'adversaire a abandonné" };
+                            VerdictChanged?.Invoke();
+                        }
+                    }
+
                     OpponentFinished?.Invoke();
                     break;
 
@@ -477,6 +532,65 @@ namespace osu.Game.OsuSR.Versus
         }
 
         public void Send(VersusMessage message) => connection?.Send(message);
+
+        private void beginReferee(VersusConfig config)
+        {
+            Config = config;
+            Verdict = null;
+            Draft = null;
+
+            var created = Referee = new VersusReferee(config, Role == VersusRole.Host);
+
+            created.VerdictReached += verdict =>
+            {
+                Verdict = verdict;
+
+                if (Role == VersusRole.Host)
+                    Send(new VersusMessage { Type = VersusMessage.VERDICT, Verdict = verdict });
+
+                VerdictChanged?.Invoke();
+            };
+        }
+
+        /// <summary>Tells the opponent how a part went, and counts it.</summary>
+        public void SendPartResult(PartResult result)
+        {
+            Referee?.LocalPartDone(result);
+            Send(new VersusMessage { Type = VersusMessage.ROUND, Result = result });
+        }
+
+        /// <summary>Survival: this player's health reached zero.</summary>
+        public void SendDied()
+        {
+            Referee?.Died(true);
+            Send(new VersusMessage { Type = VersusMessage.DIED });
+        }
+
+        /// <summary>Host: both players played the series to its end, so it can be decided. Does nothing if it is not the case, or already decided.</summary>
+        public void TryConclude(long localTotal)
+        {
+            if (Role == VersusRole.Host && Referee != null && Verdict == null && OpponentFinal is { Completed: true } final)
+                Referee.Conclude(localTotal, final.Score);
+        }
+
+        /// <summary>Host: starts the draft of skillsets.</summary>
+        public void StartDraft(IReadOnlyCollection<string> pool)
+        {
+            Draft = new VersusDraft(pool);
+            Send(new VersusMessage { Type = VersusMessage.DRAFT_START, Names = pool.ToList() });
+            DraftChanged?.Invoke();
+        }
+
+        /// <summary>Bans a skillset in the draft, on this player's turn.</summary>
+        public bool Ban(string skillset)
+        {
+            if (Draft?.TryBan(skillset, Role == VersusRole.Host) != true)
+                return false;
+
+            Send(new VersusMessage { Type = VersusMessage.DRAFT_BAN, Names = new List<string> { skillset } });
+            DraftChanged?.Invoke();
+            return true;
+        }
 
         private void resetSeries()
         {
@@ -505,6 +619,7 @@ namespace osu.Game.OsuSR.Versus
         public void StartSeries(VersusConfig config)
         {
             resetSeries();
+            beginReferee(config);
             Send(new VersusMessage { Type = VersusMessage.CONFIG, Config = config });
         }
 
