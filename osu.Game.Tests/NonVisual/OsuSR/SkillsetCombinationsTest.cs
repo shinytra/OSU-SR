@@ -182,7 +182,7 @@ namespace osu.Game.Tests.NonVisual.OsuSR
                 new Dictionary<Skillset, double> { [Skillset.FingerControl] = 0.37, [Skillset.Jumps] = 0.5 },
                 new Dictionary<Skillset, double> { [Skillset.FingerControl] = 6.4, [Skillset.Jumps] = 6.0 });
 
-            Assert.That(SkillsetCombinations.MinimumShare(Skillset.FingerControl), Is.LessThan(SkillsetCombinations.DOMINANT_MIN_SHARE));
+            Assert.That(SkillsetCombinations.MinimumShare(Skillset.FingerControl), Is.LessThan(SkillsetCombinations.MinimumShare(Skillset.Jumps)));
             Assert.That(SkillsetCombinations.PlayableAs(fingerControl, new[] { Skillset.FingerControl }), Is.EqualTo(Skillset.FingerControl));
         }
 
@@ -307,6 +307,26 @@ namespace osu.Game.Tests.NonVisual.OsuSR
             Assert.That(SkillsetCombinations.PlayableAs(jumps, new[] { Skillset.Jumps }), Is.EqualTo(Skillset.Jumps));
             Assert.That(SkillsetCombinations.PlayableAs(jumps, new[] { Skillset.Tech }), Is.Null);
             Assert.That(weights.AdjustedStars(jumps), Is.EqualTo(6 * weights[Skillset.Jumps]).Within(1e-9));
+        }
+
+        [Test]
+        public void TestAltWithJumpsIsNotPlayedAsAlt()
+        {
+            // Found for jumps, alt is the hardest and has most notes, but a third of the part is jumps: a jumps part, not an alt one.
+            var withJumps = part(new[] { Skillset.Jumps, Skillset.Alt },
+                new Dictionary<Skillset, double> { [Skillset.Jumps] = 0.35, [Skillset.Alt] = 0.55 },
+                new Dictionary<Skillset, double> { [Skillset.Jumps] = 5, [Skillset.Alt] = 6.5 });
+
+            Assert.That(SkillsetCombinations.Dominant(withJumps), Is.EqualTo(Skillset.Alt));
+            Assert.That(SkillsetCombinations.PlayableAs(withJumps, new[] { Skillset.Alt }), Is.Null);
+            Assert.That(SkillsetCombinations.PlayableAs(withJumps with { Skillset = Skillset.Alt }, new[] { Skillset.Alt }), Is.Null);
+
+            // A few jumps around the alt runs are tolerated.
+            var fewJumps = part(new[] { Skillset.Alt },
+                new Dictionary<Skillset, double> { [Skillset.Jumps] = 0.15, [Skillset.Alt] = 0.7 },
+                new Dictionary<Skillset, double> { [Skillset.Jumps] = 5, [Skillset.Alt] = 6.5 });
+
+            Assert.That(SkillsetCombinations.PlayableAs(fewJumps, new[] { Skillset.Alt }), Is.EqualTo(Skillset.Alt));
         }
 
         [Test]

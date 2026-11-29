@@ -276,6 +276,71 @@ namespace osu.Game.Rulesets.Osu.Tests.OsuSR
         }
 
         [Test]
+        public void TestWideFlowAtAltSpeedIsJumps()
+        {
+            const double beat_230 = 60_000 / 230.0;
+            var objects = new List<HitObject>();
+
+            // Going round a very big circle at 130 ms: flowing, but 4 radii per move, which aim decides (fast 1/2 jumps of a jump map with DT).
+            for (int i = 0; i < 40; i++)
+            {
+                double a = i * Math.PI / 4;
+                objects.Add(circle(i * beat_230 / 2, new Vector2(256 + 200 * (float)Math.Cos(a), 192 + 200 * (float)Math.Sin(a))));
+            }
+
+            var notes = finder.Analyse(createBeatmap(objects, beatLength: beat_230)).Notes;
+
+            Assert.That(notes.Skip(2).All(n => n.AngleDegrees >= PatternClassifier.FLOW_ANGLE && n.DistanceRadii >= PatternClassifier.ALT_MAX_DISTANCE));
+            Assert.That(notes.Count(n => n.Pattern.HasFlag(NotePattern.Jump)), Is.GreaterThan(notes.Count * 0.9));
+            Assert.That(notes.Any(n => n.Pattern.HasFlag(NotePattern.Alt)), Is.False);
+        }
+
+        [Test]
+        public void TestJumpsBreakAltRuns()
+        {
+            // At 130 ms, two close moves then a snap jump away and back, over and over: the close moves are never 6 notes in a row without a jump.
+            const double beat_230 = 60_000 / 230.0;
+            var spots = new[] { new Vector2(100, 100), new Vector2(140, 100), new Vector2(180, 100), new Vector2(420, 320) };
+            var objects = Enumerable.Range(0, 80).Select(i => (HitObject)circle(i * beat_230 / 2, spots[i % 4])).ToList();
+
+            var profile = finder.Analyse(createBeatmap(objects, beatLength: beat_230));
+
+            Assert.That(profile.Notes.Any(n => n.Pattern.HasFlag(NotePattern.Alt)), Is.False);
+            Assert.That(profile.Notes.Count(n => n.Pattern.HasFlag(NotePattern.Jump)), Is.GreaterThan(profile.Notes.Count * 0.4));
+            Assert.That(finder.FindSegments(profile, Skillset.Alt), Is.Empty);
+        }
+
+        [Test]
+        public void TestAltPartsHaveFewJumps()
+        {
+            // Alt runs of 8 notes at 130 ms, each followed by 4 slow wide jumps: alt has enough notes for an alt part, but a third of the part is jumps.
+            const double beat_230 = 60_000 / 230.0;
+            var corners = new[] { new Vector2(60, 60), new Vector2(450, 60), new Vector2(450, 330), new Vector2(60, 330) };
+            var objects = new List<HitObject>();
+            double time = 0;
+
+            for (int group = 0; group < 12; group++)
+            {
+                for (int i = 0; i < 8; i++, time += beat_230 / 2)
+                    objects.Add(circle(time, new Vector2(200 + i % 2 * 40, 192)));
+
+                time += beat_230 / 2;
+
+                for (int i = 0; i < 4; i++, time += beat_230)
+                    objects.Add(circle(time, corners[i]));
+            }
+
+            var beatmap = createBeatmap(objects, beatLength: beat_230);
+            var profile = finder.Analyse(beatmap);
+
+            Assert.That(profile.Notes.Count(n => n.Pattern.HasFlag(NotePattern.Alt)), Is.GreaterThan(profile.Notes.Count * 0.5));
+            Assert.That(finder.FindSegments(profile, Skillset.Alt), Is.Empty);
+
+            // Still a part of jumps with alt, for the combo mode.
+            Assert.That(finder.FindMixedSegments(profile, Skillset.Alt), Is.Not.Empty);
+        }
+
+        [Test]
         public void TestBurstsAndAltNeverOverlap()
         {
             // 1/2 at 230 BPM with a 4-note 1/4 burst every 2 beats: both kinds of notes, but no note is both.
@@ -288,8 +353,9 @@ namespace osu.Game.Rulesets.Osu.Tests.OsuSR
                 for (int i = 0; i < 4; i++, time += beat_230 / 2)
                     objects.Add(circle(time, new Vector2(100 + i * 50, 150)));
 
+                // (Right after the 1/2 notes: a 3-radii move to the burst would be a jump, which breaks the alt run.)
                 for (int i = 0; i < 4; i++, time += beat_230 / 4)
-                    objects.Add(circle(time, new Vector2(300 + i * 20, 250)));
+                    objects.Add(circle(time, new Vector2(300 + i * 20, 150)));
 
                 time += beat_230 / 4;
             }
@@ -316,6 +382,103 @@ namespace osu.Game.Rulesets.Osu.Tests.OsuSR
                 Assert.That(note.AngleDegrees, Is.EqualTo(90).Within(2));
                 Assert.That(note.DistanceRadii, Is.GreaterThan(5));
             }
+        }
+
+        [Test]
+        public void TestWideJumpsWithVariedRhythmAreNotFingerControl()
+        {
+            // Jumps between the corners, with 1/2, 3/4 and 1/1 gaps: every rhythm change is on a wide jump, where aim is the difficulty.
+            double[] gaps = { beat / 2, beat / 2, beat, beat / 2, beat * 3 / 4, beat / 2, beat };
+            var corners = new[] { new Vector2(100, 80), new Vector2(400, 80), new Vector2(400, 300), new Vector2(100, 300) };
+            var objects = new List<HitObject>();
+            double time = 0;
+
+            for (int i = 0; i < 120; i++, time += gaps[i % gaps.Length])
+                objects.Add(circle(time, corners[i % 4]));
+
+            var profile = finder.Analyse(createBeatmap(objects));
+
+            Assert.That(profile.Notes.Count(n => n.Pattern.HasFlag(NotePattern.FingerControl)), Is.Zero);
+            Assert.That(profile.Notes.Count(n => n.Pattern.HasFlag(NotePattern.Jump)), Is.GreaterThan(profile.Notes.Count * 0.9));
+            Assert.That(finder.FindSegments(profile, Skillset.FingerControl), Is.Empty);
+            Assert.That(finder.FindSegments(profile, Skillset.Jumps), Is.Not.Empty);
+        }
+
+        [Test]
+        public void TestBurstsAreNotFingerControl()
+        {
+            // 5-note bursts a beat apart: the rhythm goes from 1/4 to 1/1 at every burst, which is what a burst part is, not a rhythm to control.
+            var objects = new List<HitObject>();
+
+            for (int i = 0; i < 20; i++)
+                objects.AddRange(stream(i * 2 * beat, 5, spacing: 20));
+
+            var profile = finder.Analyse(createBeatmap(objects));
+
+            Assert.That(profile.Notes.Any(n => n.Pattern.HasFlag(NotePattern.FingerControl)), Is.False);
+            Assert.That(finder.FindSegments(profile, Skillset.FingerControl), Is.Empty);
+        }
+
+        [TestCase("1124896")]
+        [TestCase("2593923")]
+        public void TestJumpMapsHaveNoFingerControlParts(string name)
+        {
+            // Jump maps (1/2 jumps, 1/1 at phrase ends, a few bursts): every rhythm change used to be finger control, and their jump parts were found for it.
+            var profile = finder.Analyse(GetBeatmap(name));
+
+            Assert.That(profile.Notes.Count(n => n.Pattern.HasFlag(NotePattern.FingerControl)), Is.LessThan(profile.Notes.Count * 0.05));
+            Assert.That(profile.Notes.Any(n => n.Pattern.HasFlag(NotePattern.FingerControl) && n.Pattern.HasFlag(NotePattern.Jump)), Is.False);
+            Assert.That(finder.FindSegments(profile, Skillset.FingerControl), Is.Empty);
+            Assert.That(finder.FindSegments(profile, Skillset.Jumps), Is.Not.Empty);
+        }
+
+        [Test]
+        public void TestVariedRhythmAtLowSpacingIsFingerControl()
+        {
+            // Close notes with 1/2, 3/4 and 1/1 gaps (notes landing between beats): the rhythm is the difficulty.
+            double[] gaps = { beat / 2, beat * 3 / 4, beat / 2, beat * 3 / 4, beat, beat / 2 };
+            var objects = new List<HitObject>();
+            double time = 0;
+
+            for (int i = 0; i < 120; i++, time += gaps[i % gaps.Length])
+                objects.Add(circle(time, new Vector2(200 + i % 2 * 45, 192)));
+
+            var beatmap = createBeatmap(objects);
+            var notes = finder.Analyse(beatmap).Notes;
+
+            Assert.That(notes.Count(n => n.Pattern.HasFlag(NotePattern.FingerControl)), Is.GreaterThan(notes.Count * 0.5));
+            Assert.That(notes.Any(n => n.Pattern.HasFlag(NotePattern.Jump)), Is.False);
+
+            var segments = finder.FindRefinedSegments(beatmap, new[] { Skillset.FingerControl, Skillset.Jumps }, 3);
+            Assert.That(segments[Skillset.FingerControl], Is.Not.Empty);
+
+            foreach (var segment in segments[Skillset.FingerControl].Where(s => !s.Mixed))
+                Assert.That(SkillsetCombinations.PlayableAs(segment, new[] { Skillset.FingerControl }), Is.EqualTo(Skillset.FingerControl), segment.ToString());
+        }
+
+        [Test]
+        public void TestTripletsAreFingerControl()
+        {
+            // 1/2 notes with 1/3 triplets in between (111 ms at 180 BPM: slower than a stream), close together.
+            var objects = new List<HitObject>();
+            double time = 0;
+
+            for (int bar = 0; bar < 24; bar++)
+            {
+                for (int i = 0; i < 2; i++, time += beat / 2)
+                    objects.Add(circle(time, new Vector2(200, 150 + i * 40)));
+
+                for (int i = 0; i < 3; i++, time += beat / 3)
+                    objects.Add(circle(time, new Vector2(260 + i * 30, 192)));
+
+                time += beat / 3;
+            }
+
+            var notes = finder.Analyse(createBeatmap(objects)).Notes;
+            var triplets = notes.Where(n => Math.Abs(n.BeatFraction - 1.0 / 3) < 0.01).ToList();
+
+            Assert.That(triplets, Is.Not.Empty);
+            Assert.That(triplets.All(n => n.Pattern.HasFlag(NotePattern.FingerControl)));
         }
 
         [Test]
@@ -780,7 +943,7 @@ namespace osu.Game.Rulesets.Osu.Tests.OsuSR
             };
 
             // (Purity is not what this checks: let any build-up and follow-up through.)
-            var extended = new SkillsetSegmentFinder { MinimumPurity = 0, SignificantShare = 2 }.ExtendSegment(beatmap, hard, 12_000, 5_000);
+            var extended = new SkillsetSegmentFinder { MinimumPurity = 0, ExtensionMaxPurityLoss = 1, PlayedMinimumShare = 0, SignificantShare = 2 }.ExtendSegment(beatmap, hard, 12_000, 5_000);
 
             // The build-up right before the hard part is included, the notes before the break are not.
             Assert.That(extended.FirstObjectTime, Is.EqualTo(20_000).Within(1));
@@ -816,11 +979,73 @@ namespace osu.Game.Rulesets.Osu.Tests.OsuSR
             };
 
             var strict = new SkillsetSegmentFinder { MinimumPurity = 0.8, SignificantShare = 2 }.ExtendSegment(beatmap, hard, 12_000, 5_000);
-            var loose = new SkillsetSegmentFinder { MinimumPurity = 0, SignificantShare = 2 }.ExtendSegment(beatmap, hard, 12_000, 5_000);
+            var loose = new SkillsetSegmentFinder { MinimumPurity = 0, ExtensionMaxPurityLoss = 1, PlayedMinimumShare = 0, SignificantShare = 2 }.ExtendSegment(beatmap, hard, 12_000, 5_000);
 
             Assert.That(strict.Purity, Is.GreaterThanOrEqualTo(0.8));
             Assert.That(strict.ObjectCount, Is.LessThan(loose.ObjectCount));
             Assert.That(strict.ObjectCount, Is.GreaterThanOrEqualTo(40));
+        }
+
+        [Test]
+        public void TestExtendSegmentKeepsMostOfThePurity()
+        {
+            // A pure stream after 12 s of jumps: the build-up may only take the part down by ExtensionMaxPurityLoss, not to the skillset's minimum purity.
+            double hardStart = 20_000 + 72 * beat / 2;
+            var objects = squareJumps(20_000, 72).Concat(stream(hardStart, 40, 55)).Concat(squareJumps(hardStart + 40 * beat / 4, 20)).ToList();
+            var beatmap = createBeatmap(objects);
+
+            var hard = new MapSegment
+            {
+                Skillset = Skillset.Streams,
+                StartTime = hardStart - 2000,
+                FirstObjectTime = hardStart,
+                EndTime = hardStart + 39 * beat / 4,
+                ObjectCount = 40,
+                Scores = new Dictionary<Skillset, double> { [Skillset.Streams] = 1 },
+                // (Jumps may be taken in: they are one of its skillsets.)
+                Labels = new[] { Skillset.Streams, Skillset.Jumps },
+            };
+
+            var extended = finder.ExtendSegment(beatmap, hard, 12_000, 5_000);
+
+            Assert.That(extended.ObjectCount, Is.GreaterThan(40));
+            // Whatever the skillset's minimum purity and the loss allowed, what is played stays mostly the skillset.
+            var majority = new SkillsetSegmentFinder { MinimumPurity = 0, ExtensionMaxPurityLoss = 1 }.ExtendSegment(beatmap, hard, 12_000, 5_000);
+            Assert.That(majority.ObjectCount, Is.GreaterThan(extended.ObjectCount));
+            Assert.That(majority.Purity, Is.GreaterThanOrEqualTo(SkillsetCombinations.PLAYED_MIN_SHARE));
+
+            // (It used to go down to the minimum purity of streams: 0.65.)
+            Assert.That(finder.ExtensionMaxPurityLoss, Is.EqualTo(0.1));
+            Assert.That(extended.Purity, Is.GreaterThanOrEqualTo(0.9));
+        }
+
+        [Test]
+        public void TestSegmentEdgesAreTheSkillsetsNotes()
+        {
+            // 5-note bursts a beat and a half apart, with a lone burst far before them, among 1/2 notes: the part is cut around the bursts.
+            var objects = new List<HitObject>();
+            objects.AddRange(squareJumps(0, 4, beat));
+            objects.AddRange(stream(4 * beat, 3, spacing: 20));
+            objects.AddRange(line(5 * beat, beat / 2, Enumerable.Repeat(40f, 14)));
+
+            for (int i = 0; i < 12; i++)
+                objects.AddRange(stream(13 * beat + i * 2.5 * beat, 5, spacing: 20).Concat(new[] { circle(13 * beat + i * 2.5 * beat + 1.75 * beat, new Vector2(300, 300)) }));
+
+            objects.AddRange(line(13 * beat + 30 * beat, beat / 2, Enumerable.Repeat(40f, 30)));
+
+            var profile = new SkillsetSegmentFinder { SnapToBars = false }.Analyse(createBeatmap(objects));
+            var segments = new SkillsetSegmentFinder { SnapToBars = false }.FindSegments(profile, Skillset.Bursts, 1);
+
+            Assert.That(segments, Is.Not.Empty);
+            var segment = segments[0];
+
+            int first = profile.Objects.ToList().FindIndex(o => o.StartTime >= segment.FirstObjectTime - 0.5);
+            int last = profile.Objects.ToList().FindLastIndex(o => o.GetEndTime() <= segment.EndTime + 0.5);
+
+            Assert.That(profile.Notes[first].Pattern.HasFlag(NotePattern.Burst), segment.ToString());
+            Assert.That(profile.Notes[last].Pattern.HasFlag(NotePattern.Burst), segment.ToString());
+            Assert.That(segment.FirstObjectTime, Is.GreaterThanOrEqualTo(13 * beat - 1), "the lone burst before the 1/2 notes is cut");
+            Assert.That(segment.Purity, Is.EqualTo(segment.Shares[Skillset.Bursts]).Within(1e-3), "the purity is the played part's");
         }
 
         [Test]
@@ -868,13 +1093,9 @@ namespace osu.Game.Rulesets.Osu.Tests.OsuSR
         public void TestMinimumSharesAreTheFinderPurities()
         {
             // A part found for a skillset always has the share it needs to be played for it.
+            // OSU SR: and a part found for another skillset needs as much of it (it used to need only 40 %, less than the skillset's own parts).
             foreach (var skillset in Enum.GetValues<Skillset>())
-            {
-                double purity = SkillsetSegmentFinder.DefaultMinimumPurity(skillset);
-                double expected = SkillsetCombinations.PROPERTY_SKILLSETS.Contains(skillset) ? purity : Math.Min(SkillsetCombinations.DOMINANT_MIN_SHARE, purity);
-
-                Assert.That(SkillsetCombinations.MinimumShare(skillset), Is.EqualTo(expected), skillset.ToString());
-            }
+                Assert.That(SkillsetCombinations.MinimumShare(skillset), Is.EqualTo(SkillsetSegmentFinder.DefaultMinimumPurity(skillset)), skillset.ToString());
         }
 
         [Test]

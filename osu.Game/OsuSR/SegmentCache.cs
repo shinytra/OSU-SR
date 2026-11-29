@@ -23,8 +23,11 @@ namespace osu.Game.OsuSR
         /// 7: more segments per map for the scarce skillsets (see <see cref="SkillsetCombinations.SegmentsPerMap"/>).
         /// 8: tech, low AR and reading detected and rated again (whole-part star rating, looser triggers), skillsets' notes rated with the move into them.
         /// 9: the star rating of a part is always the whole part's (not only the notes of its skillsets).
+        /// 10: finger control only on varied rhythms (triplets, syncopation, rhythm changes among 3+ gaps), never on wide jumps or in bursts, more of its parts per map;
+        /// alt without jumps (snaps and 3+ radii moves at alt speed are jumps and break alt runs, alt parts have at most a fifth of jumps);
+        /// higher minimum purities, edges cut around the skillset's notes, purity of the played part.
         /// </remarks>
-        public const int VERSION = 9;
+        public const int VERSION = 10;
 
         private const string directory = "osu-sr";
         private const string cache_file = "segment-cache.json";

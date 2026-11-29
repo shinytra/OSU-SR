@@ -22,7 +22,8 @@ namespace osu.Game.Rulesets.Osu.OsuSR
 
         /// <summary>
         /// A 1/2 to 1/1 move of 2+ radii, slower than stream speed (it may land on the first note of a burst): a snap (angle under <see cref="PatternClassifier.FLOW_ANGLE"/>) at any speed,
-        /// or any angle when slow enough to be single-tapped. A flowing move at alt speed is <see cref="Alt"/> instead (never both).
+        /// a move of <see cref="PatternClassifier.ALT_MAX_DISTANCE"/>+ radii at any speed, or any angle when slow enough to be single-tapped.
+        /// A moderate flowing move in an alt run is <see cref="Alt"/> instead (never both).
         /// </summary>
         Jump = 1 << 0,
 
@@ -40,11 +41,18 @@ namespace osu.Game.Rulesets.Osu.OsuSR
 
         /// <summary>
         /// A note coming after a gap of <see cref="PatternClassifier.STREAM_MAX_DELTA"/> to <see cref="PatternClassifier.ALT_MAX_DELTA"/> ms (too fast to single-tap, slower than a stream),
-        /// in a run of at least <see cref="PatternClassifier.ALT_MIN_LENGTH"/> notes without a slower gap. Whatever the snap (1/2, 1/3, slow 1/4).
+        /// in a run of at least <see cref="PatternClassifier.ALT_MIN_LENGTH"/> notes without a slower gap or a jump. Whatever the snap (1/2, 1/3, slow 1/4).
         /// </summary>
         Alt = 1 << 5,
 
-        /// <summary>A note where the rhythm changes, or an odd snap (1/3, 1/6...) outside streams.</summary>
+        /// <summary>
+        /// A note whose rhythm, not its spacing or its speed, is the difficulty (never in streams of <see cref="PatternClassifier.STREAM_LENGTH"/>+ notes):
+        /// <list type="bullet">
+        /// <item>a triplet snap (1/3, 1/6, 2/3), outside stream-speed chains and wide jumps (2+ radii at jump rhythm), or anywhere among straight snaps (1/4, 1/2, 3/4);</item>
+        /// <item>a syncopation: a note on a 1/4 or 3/4 of the beat held for 1/2 or more (alone, or ending a double or a triple), not a wide jump;</item>
+        /// <item>a rhythm change outside stream-speed chains and wide jumps, among at least <see cref="PatternClassifier.FC_MIN_RHYTHMS"/> different gaps.</item>
+        /// </list>
+        /// </summary>
         FingerControl = 1 << 6,
 
         /// <summary>
@@ -106,6 +114,16 @@ namespace osu.Game.Rulesets.Osu.OsuSR
         /// about 0.6 to 0.75 s of non-stop tapping. Shorter runs can be single-tapped in a burst of effort.
         /// </summary>
         public const int ALT_MIN_LENGTH = 6;
+
+        /// <summary>
+        /// A flowing 1/2 to 1/1 move at alt speed this long (radii) or longer is a jump, not alt: flow aim decides, not the tapping.
+        /// </summary>
+        /// <remarks>
+        /// OSU SR: alt notes of the test maps are 1.3 to 1.5 radii (median), 2.4 to 2.8 at the 90th percentile; with DT, the 1/2 jumps of jump maps
+        /// become alt speed at 3 to 5 radii (median), which players call (fast) jumps. 3 radii keeps flowing alt (a big circle at 2.1 radii, spaced alt)
+        /// and moves the wide flowing jumps to Jumps.
+        /// </remarks>
+        public const double ALT_MAX_DISTANCE = 3;
 
         /// <summary>Jumps are between 1/2 and 1/1 (a bit of tolerance on each side).</summary>
         public const double JUMP_MIN_BEAT_FRACTION = 0.40;
@@ -189,6 +207,27 @@ namespace osu.Game.Rulesets.Osu.OsuSR
         /// <remarks>OSU SR: was 1.3. A fifth further while faster already goes against the rhythm (the move should be shorter, not longer).</remarks>
         public const double TECH_FURTHER = 1.2;
 
+        /// <summary>A gap this much longer or shorter than the previous one (share of the shorter) is a rhythm change.</summary>
+        public const double FC_RHYTHM_CHANGE = 0.15;
+
+        /// <summary>Notes looked at around a note (before it, and after it for triplets) to tell whether its rhythm is varied.</summary>
+        /// <remarks>OSU SR: 8 notes is two beats of 1/4, four of 1/2: a phrase.</remarks>
+        public const int FC_WINDOW = 8;
+
+        /// <summary>
+        /// Different gaps the last <see cref="FC_WINDOW"/> notes must have for a rhythm change to be finger control.
+        /// </summary>
+        /// <remarks>
+        /// OSU SR: 3, because 2 is what every jump map has (1/2 jumps and a 1/1 at the end of each phrase) and every burst map too (1/4 bursts between 1/2 notes):
+        /// a rhythm change between the two is what the map always does, not a rhythm to control. 1/2, 3/4 and 1/1 (or 1/4 doubles among 1/2 and 1/1) is.
+        /// </remarks>
+        public const int FC_MIN_RHYTHMS = 3;
+
+        /// <summary>
+        /// Longest stream-speed chain (a double, a triple) whose off-beat last note is a syncopation. Longer bursts are bursts: their tapping is the difficulty.
+        /// </summary>
+        public const int FC_MAX_SYNCOPATED_CHAIN = 3;
+
         /// <summary>Notes further apart than this (ms) don't form any pattern together.</summary>
         private const double max_active_delta = 2000;
 
@@ -254,9 +293,10 @@ namespace osu.Game.Rulesets.Osu.OsuSR
             }
 
             // Runs too fast to single-tap: no gap above the alt limit, long enough to need alternating.
+            // OSU SR: a jump at alt speed (see altSpeedJump) breaks the run: jumps aren't alternation, and a run cut by jumps must be long enough without them.
             bool[] inAltRun = new bool[count];
 
-            foreach (var (start, end) in runs(i => active[i] && delta[i] <= ALT_MAX_DELTA))
+            foreach (var (start, end) in runs(i => active[i] && delta[i] <= ALT_MAX_DELTA && !altSpeedJump(i)))
             {
                 if (end - start + 1 < ALT_MIN_LENGTH)
                     continue;
@@ -319,15 +359,14 @@ namespace osu.Game.Rulesets.Osu.OsuSR
                 {
                     double fraction = beatFraction[i];
                     bool jumpRhythm = fraction >= JUMP_MIN_BEAT_FRACTION && fraction <= JUMP_MAX_BEAT_FRACTION;
-                    bool open = angle[i] >= FLOW_ANGLE;
                     bool altSpeed = delta[i] > STREAM_MAX_DELTA && delta[i] <= ALT_MAX_DELTA;
                     bool alt = altSpeed && inAltRun[i] && chain == 0;
 
                     // Without an angle (first moves, after spinners) a move can't be told snap or flow, so it is no jump.
-                    // At alt speed, a snap is a jump (aim decides) and a flowing move is alt (the tapping decides): never both.
+                    // At alt speed, a snap or a very wide move is a jump (aim decides) and a moderate flowing move is alt (the tapping decides): never both.
                     if (delta[i] > STREAM_MAX_DELTA && jumpRhythm && distance[i] >= JUMP_MIN_DISTANCE && angle[i] != null)
                     {
-                        if (alt && open)
+                        if (alt && !altSpeedJump(i))
                             pattern |= NotePattern.Alt;
                         else
                             pattern |= NotePattern.Jump;
@@ -335,10 +374,7 @@ namespace osu.Game.Rulesets.Osu.OsuSR
                     else if (alt)
                         pattern |= NotePattern.Alt;
 
-                    bool rhythmChanged = i > 0 && active[i - 1] && Math.Abs(fraction - beatFraction[i - 1]) > 0.15 * Math.Min(fraction, beatFraction[i - 1]);
-                    bool oddSnap = isOddSnap(fraction);
-
-                    if (fraction <= JUMP_MAX_BEAT_FRACTION && (rhythmChanged || oddSnap) && chain < STREAM_LENGTH)
+                    if (isFingerControl(i))
                         pattern |= NotePattern.FingerControl;
 
                     // Spacing against the rhythm: faster than the previous note, and a jump clearly further than the previous move.
@@ -390,6 +426,84 @@ namespace osu.Game.Rulesets.Osu.OsuSR
             return result;
 
             double spacedShare(int from, int to) => (double)Enumerable.Range(from, to - from + 1).Count(k => distance[k] >= JUMP_MIN_DISTANCE) / (to - from + 1);
+
+            // A move at alt speed that aim decides: a snap (under FLOW_ANGLE) of jump spacing, or any move of ALT_MAX_DISTANCE or more, at jump rhythm.
+            bool altSpeedJump(int k) => active[k] && delta[k] > STREAM_MAX_DELTA && delta[k] <= ALT_MAX_DELTA && angle[k] != null
+                                        && beatFraction[k] >= JUMP_MIN_BEAT_FRACTION && beatFraction[k] <= JUMP_MAX_BEAT_FRACTION
+                                        && distance[k] >= JUMP_MIN_DISTANCE && (angle[k] < FLOW_ANGLE || distance[k] >= ALT_MAX_DISTANCE);
+
+            // A move that aim decides: jump spacing at jump rhythm (snap or flow, at any speed slower than streams).
+            bool wideMove(int k) => active[k] && delta[k] > STREAM_MAX_DELTA && distance[k] >= JUMP_MIN_DISTANCE
+                                    && beatFraction[k] >= JUMP_MIN_BEAT_FRACTION && beatFraction[k] <= JUMP_MAX_BEAT_FRACTION;
+
+            // OSU SR: finger control is what is left when the rhythm, not the spacing or the stream speed, is the difficulty.
+            // It used to be any rhythm change (1/2 then 1/1) or odd snap outside streams: almost every note of a jump map or of a burst map got it.
+            bool isFingerControl(int k)
+            {
+                double fraction = beatFraction[k];
+                int chain = chainLength[k];
+
+                if (!active[k] || fraction > JUMP_MAX_BEAT_FRACTION || chain >= STREAM_LENGTH)
+                    return false;
+
+                bool wide = wideMove(k);
+
+                // Triplets (1/3, 1/6, 2/3) on their own. In a burst or on a wide jump, only among straight snaps (1/4, 1/2, 3/4): a 1/3 burst in a 1/3 part is a burst,
+                // a 2/3 jump among 1/3 notes a jump, but a triplet among straight snaps is a rhythm to control whatever carries it.
+                if (isOddSnap(fraction) && ((!wide && chain == 0) || straightSnapNear(k)))
+                    return true;
+
+                if (wide)
+                    return false;
+
+                // Syncopation: a note on a 1/4 or 3/4 of the beat, held for at least 1/2 (the end of a double or a triple, a note between beats).
+                if (chain <= FC_MAX_SYNCOPATED_CHAIN && isSyncopated(k))
+                    return true;
+
+                // A rhythm change outside stream-speed chains, among varied rhythms: one 1/2 to 1/1 change (or the note after a burst) isn't finger control.
+                bool rhythmChanged = k > 0 && active[k - 1] && Math.Abs(fraction - beatFraction[k - 1]) > FC_RHYTHM_CHANGE * Math.Min(fraction, beatFraction[k - 1]);
+                return rhythmChanged && chain == 0 && distinctRhythms(k) >= FC_MIN_RHYTHMS;
+            }
+
+            bool straightSnapNear(int k)
+            {
+                for (int j = Math.Max(0, k - FC_WINDOW); j <= Math.Min(count - 1, k + FC_WINDOW); j++)
+                {
+                    if (active[j] && beatFraction[j] <= JUMP_MAX_BEAT_FRACTION && near(beatFraction[j], 4) && !near(beatFraction[j], 3))
+                        return true;
+                }
+
+                return false;
+            }
+
+            bool isSyncopated(int k)
+            {
+                if (k + 1 >= count || !active[k + 1] || beatFraction[k + 1] < 0.45)
+                    return false;
+
+                var timingPoint = beatmap.ControlPointInfo.TimingPointAt(bases[k].StartTime);
+
+                if (timingPoint.BeatLength <= 0)
+                    return false;
+
+                double phase = (bases[k].StartTime - timingPoint.Time) / timingPoint.BeatLength;
+                phase -= Math.Floor(phase);
+                return near(phase, 4) && !near(phase, 2);
+            }
+
+            // How many different gaps (in 1/24 of a beat) the last few notes have, up to 1/1.
+            int distinctRhythms(int k)
+            {
+                var seen = new HashSet<long>();
+
+                for (int j = Math.Max(1, k - FC_WINDOW + 1); j <= k; j++)
+                {
+                    if (active[j] && beatFraction[j] <= JUMP_MAX_BEAT_FRACTION)
+                        seen.Add((long)Math.Round(beatFraction[j] * 24));
+                }
+
+                return seen.Count;
+            }
 
             // Maximal runs of consecutive notes whose transition (from the previous note) matches, as [start, end) of transition indices.
             IEnumerable<(int Start, int End)> runs(Func<int, bool> matches)
