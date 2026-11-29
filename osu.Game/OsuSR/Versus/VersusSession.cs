@@ -72,6 +72,12 @@ namespace osu.Game.OsuSR.Versus
 
         public volatile string? OpponentName;
 
+        /// <summary>The relay server to fall back on when the PCs can't connect directly (see <see cref="VersusRelay"/>). Set before hosting or joining. Empty: no relay.</summary>
+        public string RelayUrl = string.Empty;
+
+        /// <summary>Whether the connection goes through the relay (maps are not sent then, to save the relay's free quota).</summary>
+        public volatile bool IsRelayed;
+
         /// <summary>The host's room code, once found: what the guest pastes to join.</summary>
         public volatile string? RoomCode;
 
@@ -178,12 +184,60 @@ namespace osu.Game.OsuSR.Versus
                     // The guest says where they are, in a room only the two of you know, and both then send packets to each other.
                     string topic = VersusRendezvous.TopicFor(RoomCode![^8..]);
                     Task.Run(() => VersusRendezvous.ListenForGuestAsync(topic, onGuestAddress, lifetime.Token));
+
+                    // The relay room is open from the start, so the guest finds the host there whenever they need it.
+                    Task.Run(() => relayLoop(RoomCode![^8..], true));
                 }
 
                 StateChanged?.Invoke();
             });
 
             new Thread(() => acceptLoop(port)) { Name = "OSU SR versus listener", IsBackground = true }.Start();
+        }
+
+        /// <summary>Connects to the relay's room (retrying) and uses it if nothing else connected the two players first.</summary>
+        private async Task relayLoop(string roomSecret, bool host, TimeSpan? delay = null, Action? onGaveUp = null)
+        {
+            if (VersusRelay.BuildUri(RelayUrl, roomSecret, host) == null)
+            {
+                onGaveUp?.Invoke();
+                return;
+            }
+
+            try
+            {
+                if (delay is TimeSpan wait)
+                    await Task.Delay(wait, lifetime.Token).ConfigureAwait(false);
+
+                // The host waits as long as needed, the guest tries a few times.
+                for (int attempt = 0; host || attempt < 3; attempt++)
+                {
+                    if (connection != null || lifetime.IsCancellationRequested)
+                        return;
+
+                    if (!host)
+                    {
+                        Status = "Connexion directe impossible, essai par le relais…";
+                        StateChanged?.Invoke();
+                    }
+
+                    var stream = await VersusRelay.ConnectAsync(RelayUrl, roomSecret, host, TimeSpan.FromSeconds(host ? 300 : 20), lifetime.Token).ConfigureAwait(false);
+
+                    if (stream != null)
+                    {
+                        attach(stream, true);
+                        return;
+                    }
+
+                    await Task.Delay(TimeSpan.FromSeconds(5), lifetime.Token).ConfigureAwait(false);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+
+            onGaveUp?.Invoke();
         }
 
         private void acceptLoop(int port)
@@ -280,15 +334,27 @@ namespace osu.Game.OsuSR.Versus
 
             bool tcpFailed = tcpPort == 0;
             bool udpFailed = udpPort == 0;
+            bool relayFailed = roomSecret == null || VersusRelay.BuildUri(RelayUrl, roomSecret, false) == null;
 
             void failIfNothingLeft()
             {
-                if (connection != null || lifetime.IsCancellationRequested || !tcpFailed || !udpFailed)
+                if (connection != null || lifetime.IsCancellationRequested || !tcpFailed || !udpFailed || !relayFailed)
                     return;
 
-                Status = "Connexion impossible : le port de l'hôte est fermé et la traversée de NAT n'a pas marché (CGNAT, 4G, NAT strict). Il faut un réseau privé (Tailscale, ZeroTier) ou que l'hôte ouvre son port.";
+                Status = "Connexion impossible : le port de l'hôte est fermé, la traversée de NAT n'a pas marché (CGNAT, 4G, NAT strict)"
+                         + (roomSecret != null && VersusRelay.BuildUri(RelayUrl, roomSecret, false) != null ? " et le relais n'a pas répondu (l'hôte l'a-t-il configuré aussi ?)." : ". Configure un relais (champ « Relais ») des deux côtés, ou utilise un réseau privé (Tailscale, ZeroTier).");
                 Role = VersusRole.None;
                 StateChanged?.Invoke();
+            }
+
+            // The relay is the last resort: it only starts if the direct ways haven't worked after a few seconds.
+            if (!relayFailed)
+            {
+                Task.Run(() => relayLoop(roomSecret!, false, TimeSpan.FromSeconds(connect_timeout_ms / 1000 + 2), () =>
+                {
+                    relayFailed = true;
+                    failIfNothingLeft();
+                }));
             }
 
             if (tcpPort > 0)
@@ -373,7 +439,7 @@ namespace osu.Game.OsuSR.Versus
                 udpFailed = true;
         }
 
-        private void attach(Stream stream)
+        private void attach(Stream stream, bool relayed = false)
         {
             VersusConnection created;
 
@@ -387,6 +453,7 @@ namespace osu.Game.OsuSR.Versus
 
                 created = new VersusConnection(stream);
                 connection = created;
+                IsRelayed = relayed;
             }
 
             // Whichever way connected first wins: the others are given up.
@@ -405,7 +472,7 @@ namespace osu.Game.OsuSR.Versus
             created.Closed += onClosed;
             created.Start();
 
-            Status = "Connecté, présentation…";
+            Status = relayed ? "Connecté par le relais (pas d'envoi de maps), présentation…" : "Connecté, présentation…";
             created.Send(new VersusMessage { Type = VersusMessage.HELLO, Version = PROTOCOL_VERSION, Name = localName });
 
             if (Role == VersusRole.Host)
