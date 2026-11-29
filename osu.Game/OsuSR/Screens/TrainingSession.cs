@@ -1805,10 +1805,10 @@ namespace osu.Game.OsuSR.Screens
             if (running || string.IsNullOrWhiteSpace(VersusAddress.Value))
                 return;
 
-            if (!VersusRoomCode.TryDecode(VersusAddress.Value, VersusSession.DEFAULT_PORT, out string host, out int tcpPort, out int udpPort))
+            if (!VersusRoomCode.TryDecode(VersusAddress.Value, VersusSession.DEFAULT_PORT, out string host, out int tcpPort, out int udpPort, out string? roomSecret))
                 return;
 
-            createVersus().Join(host, tcpPort, udpPort);
+            createVersus().Join(host, tcpPort, udpPort, roomSecret);
             onVersusStateChanged();
         }
 
