@@ -72,6 +72,46 @@ namespace osu.Game.Tests.NonVisual.OsuSR
         }
 
         [Test]
+        public void TestScarceSkillsetComesBackOnEveryAlternation()
+        {
+            // Tech in 3 maps (20 sections each, so none runs out), jumps in 200: alternating, tech must come back every other part,
+            // although its 3 maps are always among the last 20 maps played (the memory a 200-map pool gets).
+            var techMaps = Enumerable.Range(0, 3).Select(_ => Guid.NewGuid()).ToList();
+            var jumpsMaps = Enumerable.Range(0, 200).Select(_ => Guid.NewGuid()).ToList();
+
+            var candidates = techMaps.SelectMany(m => Enumerable.Range(0, 20).Select(k => (Map: m, Segment: section(k * 20_000) with { Skillset = Skillset.Tech })))
+                                     .Concat(jumpsMaps.Select(m => (Map: m, Segment: section(0))))
+                                     .ToList();
+
+            var history = new PlayHistory();
+            var played = new List<Skillset>();
+            var random = new Random(1);
+            var lastTechMaps = new List<Guid>();
+
+            for (int i = 0; i < 30; i++)
+            {
+                var left = history.FilterForAlternation(candidates, c => c.Map, c => c.Segment, played);
+                var pick = left[random.Next(left.Count)];
+
+                // Never the same skillset twice in a row.
+                if (played.Count > 0)
+                    Assert.That(pick.Segment.Skillset, Is.Not.EqualTo(played[^1]), $"part {i}");
+
+                // Tech's own memory (3 maps: the last 2 tech maps) is applied, not the 20 maps of jumps' pool.
+                if (pick.Segment.Skillset == Skillset.Tech)
+                {
+                    Assert.That(lastTechMaps.TakeLast(2), Has.None.EqualTo(pick.Map), $"part {i}");
+                    lastTechMaps.Add(pick.Map);
+                }
+
+                history.Add(pick.Map, pick.Segment);
+                played.Add(pick.Segment.Skillset);
+            }
+
+            Assert.That(played.Count(s => s == Skillset.Tech), Is.EqualTo(15));
+        }
+
+        [Test]
         public void TestSameSectionIsAvoidedButTheSessionNeverRunsDry()
         {
             var map = Guid.NewGuid();

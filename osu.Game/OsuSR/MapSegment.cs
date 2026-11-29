@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Text.Json.Serialization;
 
 namespace osu.Game.OsuSR
 {
@@ -76,6 +77,17 @@ namespace osu.Game.OsuSR
         /// A label is only kept if it is hard enough next to the hardest one: 60 % jumps at 8★ and 40 % streams at 6★ is a jumps part.
         /// </summary>
         public IReadOnlyDictionary<Skillset, double>? LabelStars { get; init; }
+
+        /// <summary>
+        /// The skillset this segment was found for, when it is played for another one (a finger control part dominated by jumps, played as jumps:
+        /// see <see cref="SkillsetCombinations.PlayedAs"/>). Null when it is played for the skillset it was found for.
+        /// "Wrongly classified" reports go to the skillset it was found for: that is the detection that was wrong.
+        /// </summary>
+        public Skillset? FoundFor { get; init; }
+
+        /// <summary>The skillset this segment was found for (see <see cref="FoundFor"/>).</summary>
+        [JsonIgnore]
+        public Skillset FoundSkillset => FoundFor ?? Skillset;
 
         /// <summary>The score of this segment for its own <see cref="Skillset"/>.</summary>
         public double Score => Scores[Skillset];

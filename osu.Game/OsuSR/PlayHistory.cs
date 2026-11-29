@@ -44,13 +44,16 @@ namespace osu.Game.OsuSR
 
         public void Clear() => played.Clear();
 
-        /// <summary>The last <paramref name="count"/> different maps played, the latest first.</summary>
-        public IReadOnlySet<Guid> RecentMaps(int count)
+        /// <summary>The last <paramref name="count"/> different maps played (only counting the maps of <paramref name="among"/>, when given).</summary>
+        public IReadOnlySet<Guid> RecentMaps(int count, IReadOnlySet<Guid>? among = null)
         {
             var maps = new HashSet<Guid>();
 
             for (int i = played.Count - 1; i >= 0 && maps.Count < count; i--)
-                maps.Add(played[i].Map);
+            {
+                if (among == null || among.Contains(played[i].Map))
+                    maps.Add(played[i].Map);
+            }
 
             return maps;
         }
@@ -68,7 +71,41 @@ namespace osu.Game.OsuSR
         }
 
         /// <summary>
-        /// Leaves out of <paramref name="candidates"/> the sections already played, then the ones of the maps played lately (see <see cref="MemoryFor"/>),
+        /// For the alternate mode: keeps the candidates of the skillset played least recently (see <paramref name="recentSkillsets"/>), then <see cref="Filter"/>s them
+        /// with a memory sized from that skillset's own maps. A skillset with a handful of maps would otherwise be left out whenever its maps are among
+        /// the last ones of a big pool's memory (3 tech maps next to 200 jumps maps: tech would only come back after 20 parts).
+        /// Skillsets never played (or played as long ago) are filtered each on their own, then put together.
+        /// </summary>
+        /// <param name="candidates">The parts that fit, with their map.</param>
+        /// <param name="mapOf">The map of a candidate.</param>
+        /// <param name="segmentOf">The section of a candidate (its <see cref="MapSegment.Skillset"/> is what it is played for).</param>
+        /// <param name="recentSkillsets">The skillsets of the parts played so far, oldest first.</param>
+        public List<T> FilterForAlternation<T>(IReadOnlyList<T> candidates, Func<T, Guid> mapOf, Func<T, MapSegment> segmentOf, IReadOnlyList<Skillset> recentSkillsets)
+        {
+            if (candidates.Count == 0)
+                return new List<T>();
+
+            int lastPlayed(Skillset skillset)
+            {
+                for (int i = recentSkillsets.Count - 1; i >= 0; i--)
+                {
+                    if (recentSkillsets[i] == skillset)
+                        return i;
+                }
+
+                return -1;
+            }
+
+            int oldest = candidates.Min(c => lastPlayed(segmentOf(c).Skillset));
+
+            return candidates.Where(c => lastPlayed(segmentOf(c).Skillset) == oldest)
+                             .GroupBy(c => segmentOf(c).Skillset)
+                             .SelectMany(g => Filter(g.ToList(), mapOf, segmentOf))
+                             .ToList();
+        }
+
+        /// <summary>
+        /// Leaves out of <paramref name="candidates"/> the sections already played, then the ones of the last of their maps played (see <see cref="MemoryFor"/>),
         /// each time only if others remain, so a session never runs dry.
         /// </summary>
         /// <param name="candidates">The parts that fit, with their map.</param>
@@ -83,7 +120,9 @@ namespace osu.Game.OsuSR
             if (fresh.Count > 0)
                 result = fresh;
 
-            var recent = RecentMaps(MemoryFor(result.Select(mapOf).Distinct().Count()));
+            // The last maps of this pool that were played: maps of other skillsets played in between don't use up its memory.
+            var pool = result.Select(mapOf).ToHashSet();
+            var recent = RecentMaps(MemoryFor(pool.Count), pool);
             var elsewhere = result.Where(c => !recent.Contains(mapOf(c))).ToList();
 
             return elsewhere.Count > 0 ? elsewhere : result;

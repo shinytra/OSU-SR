@@ -46,6 +46,31 @@ namespace osu.Game.Tests.NonVisual.OsuSR
         }
 
         [Test]
+        public void TestReportGoesToTheSkillsetThePartWasFoundFor()
+        {
+            var store = new SegmentFeedbackStore(storage);
+
+            // Found for finger control, dominated by jumps: played as jumps. The finger control detection is the one that was wrong.
+            var found = segment(Skillset.FingerControl) with
+            {
+                Labels = new[] { Skillset.Jumps, Skillset.FingerControl },
+                Shares = new Dictionary<Skillset, double> { [Skillset.Jumps] = 0.6, [Skillset.FingerControl] = 0.4 },
+                LabelStars = new Dictionary<Skillset, double> { [Skillset.Jumps] = 6.5, [Skillset.FingerControl] = 5 },
+            };
+
+            var played = SkillsetCombinations.PlayedAs(found, Skillset.Jumps);
+            Assert.That(played.Skillset, Is.EqualTo(Skillset.Jumps));
+            Assert.That(played.FoundSkillset, Is.EqualTo(Skillset.FingerControl));
+
+            // Played as itself, nothing to keep.
+            Assert.That(SkillsetCombinations.PlayedAs(found, Skillset.FingerControl).FoundFor, Is.Null);
+
+            store.ReportMisclassified(played, beatmap);
+
+            Assert.That(store.PurityAdjustments.Keys, Is.EqualTo(new[] { Skillset.FingerControl }));
+        }
+
+        [Test]
         public void TestAdjustmentIsCapped()
         {
             var store = new SegmentFeedbackStore(storage);

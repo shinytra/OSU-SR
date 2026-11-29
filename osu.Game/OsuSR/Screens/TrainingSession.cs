@@ -1362,7 +1362,9 @@ namespace osu.Game.OsuSR.Screens
                 return indexed;
 
             // Every map is tried at most once, in a random order (the favoured ones first); the ones played lately come last, so a small library never runs dry.
-            foreach (var id in tryOrder(pool, history.RecentMaps(PlayHistory.MemoryFor(pool.Count))).Take(max_attempts))
+            // (Only the last few maps go to the end: the pool is every map in range, and a memory sized from it would push a scarce skillset's few maps
+            // beyond the attempts. Which sections were played is checked on each map, below.)
+            foreach (var id in tryOrder(pool, history.RecentMaps(PlayHistory.MINIMUM_MEMORY)).Take(max_attempts))
             {
                 cancellationToken.ThrowIfCancellationRequested();
 
@@ -1440,14 +1442,11 @@ namespace osu.Game.OsuSR.Screens
             if (candidates.Count == 0)
                 return null;
 
-            candidates = history.Filter(candidates, c => c.ID, c => c.Segment);
-
-            // With several skillsets, the ones played least recently come first, so parts alternate between them (a combo part has all of them: nothing to alternate).
-            if (!choice.IsCombo)
-            {
-                int oldest = candidates.Min(c => Array.LastIndexOf(recentSkillsets, c.Segment.Skillset));
-                candidates.RemoveAll(c => Array.LastIndexOf(recentSkillsets, c.Segment.Skillset) != oldest);
-            }
+            // With several skillsets, the one played least recently comes first, so parts alternate between them (a combo part has all of them: nothing to alternate).
+            // Its maps played lately are avoided as long as its own pool allows (see PlayHistory.FilterForAlternation).
+            candidates = choice.IsCombo
+                ? history.Filter(candidates, c => c.ID, c => c.Segment)
+                : history.FilterForAlternation(candidates, c => c.ID, c => c.Segment, recentSkillsets);
 
             double roll = Random.Shared.NextDouble() * candidates.Sum(c => c.Weight);
             var picked = candidates[^1];

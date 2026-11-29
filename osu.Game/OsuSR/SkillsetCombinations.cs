@@ -176,7 +176,7 @@ namespace osu.Game.OsuSR
 
         /// <summary>
         /// A part as it is played for <paramref name="skillset"/> (see <see cref="PlayableAs"/>), which may not be the skillset it was found for:
-        /// its <see cref="MapSegment.Skillset"/> and <see cref="MapSegment.Purity"/> are that skillset's.
+        /// its <see cref="MapSegment.Skillset"/> and <see cref="MapSegment.Purity"/> are that skillset's, and <see cref="MapSegment.FoundFor"/> keeps the one it was found for.
         /// </summary>
         public static MapSegment PlayedAs(MapSegment segment, Skillset skillset)
         {
@@ -188,7 +188,7 @@ namespace osu.Game.OsuSR
             if (!scores.ContainsKey(skillset))
                 scores = new Dictionary<Skillset, double>(scores) { [skillset] = scores.Values.DefaultIfEmpty(0).Max() };
 
-            return segment with { Skillset = skillset, Purity = ShareOf(segment, skillset), Scores = scores };
+            return segment with { Skillset = skillset, Purity = ShareOf(segment, skillset), Scores = scores, FoundFor = segment.FoundSkillset };
         }
 
         /// <summary>
