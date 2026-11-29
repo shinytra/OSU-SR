@@ -17,7 +17,7 @@ namespace osu.Game.OsuSR.Versus
     public static class VersusRelay
     {
         /// <summary>Relay used when the player didn't set one. Empty: no relay.</summary>
-        public const string DEFAULT_URL = "";
+        public const string DEFAULT_URL = "wss://osu-sr-relay.osu-sr-relay.workers.dev";
 
         /// <summary>The name of the room on the relay for a room secret from the room code.</summary>
         public static string RoomFor(string roomSecret) => roomSecret.ToLowerInvariant();
