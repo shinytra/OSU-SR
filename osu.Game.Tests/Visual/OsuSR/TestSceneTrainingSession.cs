@@ -6,6 +6,7 @@ using NUnit.Framework;
 using osu.Framework.Extensions;
 using osu.Framework.Screens;
 using osu.Game.Beatmaps;
+using osu.Game.Configuration;
 using osu.Game.OsuSR;
 using osu.Game.OsuSR.Screens;
 using osu.Game.Rulesets.Mods;
@@ -113,6 +114,39 @@ namespace osu.Game.Tests.Visual.OsuSR
             AddStep("quit series", () => Game.ScreenStack.CurrentScreen.Exit());
             AddUntilStep("back at session setup", () => session.IsCurrentScreen());
             AddStep("exit session", () => session.Exit());
+        }
+
+        [Test]
+        public void TestSeriesMusicFollowsAudioOffset()
+        {
+            AddStep("import beatmap", () => BeatmapImportHelper.LoadQuickOszIntoOsu(Game).WaitSafely());
+            AddStep("mark maps ranked", markRanked);
+            AddStep("set audio offset to 200 ms", () => Game.LocalConfig.SetValue(OsuSetting.AudioOffset, 200.0));
+
+            AddStep("enter jumps session", () => Game.ScreenStack.Push(session = new TrainingSession(new[] { Skillset.Jumps }, finder)));
+            AddUntilStep("wait for session", () => session.IsCurrentScreen());
+
+            AddStep("configure series", () =>
+            {
+                session.MinimumStars.Value = 0;
+                session.MaximumStars.Value = 12;
+                session.SeriesMode.Value = true;
+                session.SeriesLength.Value = 3;
+            });
+            AddStep("start", () => session.StartSession());
+
+            SeriesPlayer player = null!;
+
+            AddUntilStep("series player shown", () => (player = (Game.ScreenStack.CurrentScreen as SeriesPlayer)!) != null);
+            AddUntilStep("first part's objects in play", () => player.CurrentGameplayTime, () => Is.GreaterThan(player.Slots[0].FirstObjectTime + 700));
+
+            // Like in a normal play, the gameplay clock runs ahead of the music by the offset.
+            AddAssert("music is behind the gameplay clock by the offset", () => player.CurrentGameplayTime - player.Slots[0].Shift - player.Parts[0].Beatmap.Track.CurrentTime, () => Is.EqualTo(200).Within(120));
+
+            AddStep("quit series", () => Game.ScreenStack.CurrentScreen.Exit());
+            AddUntilStep("back at session setup", () => session.IsCurrentScreen());
+            AddStep("exit session", () => session.Exit());
+            AddStep("reset audio offset", () => Game.LocalConfig.SetValue(OsuSetting.AudioOffset, 0.0));
         }
 
         [Test]
