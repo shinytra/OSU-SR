@@ -16,6 +16,7 @@ using osu.Framework.Input.Events;
 using osu.Framework.Logging;
 using osu.Framework.Screens;
 using osu.Game.Beatmaps;
+using osu.Game.Configuration;
 using osu.Game.Graphics;
 using osu.Game.Graphics.Sprites;
 using osu.Game.OsuSR.Versus;
@@ -305,13 +306,29 @@ namespace osu.Game.OsuSR.Screens
         private void updatePartInfo(double time)
         {
             int index = SeriesTimeline.PartAt(slots, time);
+            double offset = GameplayClockContainer.TotalAppliedOffset;
 
-            if (index == shownPart || index < 0 || index >= parts.Count)
+            if ((index == shownPart && offset == shownOffset) || index < 0 || index >= parts.Count)
                 return;
 
             shownPart = index;
+            shownOffset = offset;
             var segment = parts[index].Segment;
-            partInfoText.Text = $"{(segment.Labels.Count > 0 ? string.Join(" + ", segment.Labels.Select(l => l.GetDescription())) : segment.Skillset.GetDescription())} · {segment.Purity:P0} de {segment.Skillset.GetDescription()} · {segment.StarRating:N2}★";
+
+            // The offset applied to the music is shown too, so it can be checked that the setting reaches the series.
+            string offsetText = showOffset.Value ? $" · offset {offset:N0} ms" : string.Empty;
+            partInfoText.Text = $"{(segment.Labels.Count > 0 ? string.Join(" + ", segment.Labels.Select(l => l.GetDescription())) : segment.Skillset.GetDescription())} · {segment.Purity:P0} de {segment.Skillset.GetDescription()} · {segment.StarRating:N2}★{offsetText}";
+        }
+
+        private double shownOffset = double.NaN;
+
+        private readonly BindableBool showOffset = new BindableBool();
+
+        [BackgroundDependencyLoader]
+        private void load(OsuConfigManager config)
+        {
+            config.BindWith(OsuSetting.ShowAppliedOffset, showOffset);
+            showOffset.BindValueChanged(_ => shownOffset = double.NaN);
         }
 
         /// <summary>Accuracy under which the next parts get easier, and over which they get harder (adaptive difficulty).</summary>
