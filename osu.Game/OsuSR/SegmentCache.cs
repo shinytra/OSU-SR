@@ -21,8 +21,9 @@ namespace osu.Game.OsuSR
         /// <remarks>
         /// 6: new skillset list (no flow aim, high AR, stamina or mixed skillsets; bursts apart from alt), long and mixed segments, shares per skillset.
         /// 7: more segments per map for the scarce skillsets (see <see cref="SkillsetCombinations.SegmentsPerMap"/>).
+        /// 8: tech, low AR and reading detected and rated again (whole-part star rating, looser triggers), skillsets' notes rated with the move into them.
         /// </remarks>
-        public const int VERSION = 7;
+        public const int VERSION = 8;
 
         private const string directory = "osu-sr";
         private const string cache_file = "segment-cache.json";

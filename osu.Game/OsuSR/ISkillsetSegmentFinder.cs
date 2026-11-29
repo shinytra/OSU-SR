@@ -50,7 +50,8 @@ namespace osu.Game.OsuSR
 
         /// <summary>
         /// Works out which skillsets each segment really has (a skillset needs a real share of the notes and a weighted star rating close to the hardest one's),
-        /// and the segment's star rating from those notes. Analyses the map once for all the segments.
+        /// and the segment's star rating from those notes (the whole segment's for a segment of a property skillset, see <see cref="SkillsetCombinations.PROPERTY_SKILLSETS"/>).
+        /// Analyses the map once for all the segments.
         /// </summary>
         IReadOnlyList<MapSegment> RefineSegments(IWorkingBeatmap beatmap, IReadOnlyList<MapSegment> segments, CancellationToken cancellationToken = default);
 

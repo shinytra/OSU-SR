@@ -56,7 +56,7 @@ namespace osu.Game.Rulesets.Osu.OsuSR
         /// <summary>A kickslider, a buzz slider, or a slider with an extreme velocity change.</summary>
         SpecialSlider = 1 << 8,
 
-        /// <summary>Low approach rate with many objects on screen (outside streams, whose notes read themselves).</summary>
+        /// <summary>Low approach rate for the tempo, with many objects on screen (outside streams, whose notes read themselves).</summary>
         LowAr = 1 << 9,
 
         /// <summary>
@@ -132,8 +132,18 @@ namespace osu.Game.Rulesets.Osu.OsuSR
 
         public const int SPACED_WINDOW = 8;
 
-        /// <summary>Preempt (ms, as played) at or above which a note is low AR (AR 8.5).</summary>
-        public const double LOW_AR_PREEMPT = 675;
+        /// <summary>
+        /// Preempt (ms, as played) at or above which a note can be low AR (AR 9). Above AR 9, nobody calls it low, whatever the tempo.
+        /// </summary>
+        /// <remarks>OSU SR: was AR 8.5 (675 ms) for every tempo, which only easy maps use: the hard maps' low AR is AR 9 at a high tempo.</remarks>
+        public const double LOW_AR_PREEMPT = 600;
+
+        /// <summary>
+        /// The approach time must also be at least this many beats: low AR is low for the tempo. AR 9 at 180 BPM (1.8 beats) is what most hard maps use,
+        /// AR 9 from 190 BPM, AR 8.5 from 170 BPM and AR 8 from 152 BPM show more of what comes than usual. In beats, so DT and HT don't change it
+        /// (they change the preempt in ms, which <see cref="LOW_AR_PREEMPT"/> is about).
+        /// </summary>
+        public const double LOW_AR_MIN_BEATS = 1.9;
 
         /// <summary>
         /// Objects on screen (the note itself included) needed for a low AR note to be a reading challenge: 1/2 at 180 BPM with AR 8 shows 5.
@@ -148,7 +158,12 @@ namespace osu.Game.Rulesets.Osu.OsuSR
         public const double OVERLAP_MIN_BEAT_FRACTION = 0.95;
 
         /// <summary>Overlapping objects needed for a note to count as <see cref="NotePattern.Overlap"/>.</summary>
-        public const int OVERLAP_MIN_COUNT = 2;
+        /// <remarks>
+        /// OSU SR: was 2. At the approach rates of hard maps (about 1.6 beats of approach time), at most one or two objects a beat or more later are on screen at all,
+        /// so two of them on the note only happened with low approach rates, in easy maps. One object a beat or more later sitting on the note is already
+        /// two circles to tell apart.
+        /// </remarks>
+        public const int OVERLAP_MIN_COUNT = 1;
 
         /// <summary>A kickslider lasts at most this (beats): 1/4, with tolerance. It has no repeat and moves at least a radius.</summary>
         public const double KICKSLIDER_MAX_BEATS = 0.30;
@@ -160,16 +175,19 @@ namespace osu.Game.Rulesets.Osu.OsuSR
         public const double EXTREME_VELOCITY_RATIO = 2;
 
         /// <summary>A slider velocity this many times the previous slider's (but not extreme) is a tech velocity change.</summary>
-        public const double TECH_VELOCITY_RATIO = 1.3;
+        /// <remarks>OSU SR: was 1.3. A fifth faster or slower is already felt (and has to be followed) from one slider to the next.</remarks>
+        public const double TECH_VELOCITY_RATIO = 1.2;
 
         /// <summary>A slider whose path turns this much in total (degrees) has a complex shape (a plain curve turns 180 or less, an S-curve about 180).</summary>
-        public const double TECH_SLIDER_TURN = 270;
+        /// <remarks>OSU SR: was 270 (only very wiggly sliders). A bit more than an S (a hook at its end, a curve that comes back) already has to be followed.</remarks>
+        public const double TECH_SLIDER_TURN = 225;
 
         /// <summary>A note at least this much faster than the previous one (share of the previous gap)...</summary>
         public const double TECH_FASTER = 0.85;
 
         /// <summary>...and this many times further away than the previous move (and a jump) goes against the rhythm.</summary>
-        public const double TECH_FURTHER = 1.3;
+        /// <remarks>OSU SR: was 1.3. A fifth further while faster already goes against the rhythm (the move should be shorter, not longer).</remarks>
+        public const double TECH_FURTHER = 1.2;
 
         /// <summary>Notes further apart than this (ms) don't form any pattern together.</summary>
         private const double max_active_delta = 2000;
@@ -331,7 +349,10 @@ namespace osu.Game.Rulesets.Osu.OsuSR
                     if (againstRhythm && chain < STREAM_LENGTH)
                         pattern |= NotePattern.Tech;
 
-                    if (notes[i].Preempt >= LOW_AR_PREEMPT && visible >= LOW_AR_MIN_VISIBLE && chain < STREAM_LENGTH)
+                    // (The preempt in beats doesn't depend on the clock rate: both are from the map's own times.)
+                    bool longApproach = notes[i].Preempt >= LOW_AR_PREEMPT && beatLength > 0 && current.TimePreempt / beatLength >= LOW_AR_MIN_BEATS;
+
+                    if (longApproach && visible >= LOW_AR_MIN_VISIBLE && chain < STREAM_LENGTH)
                         pattern |= NotePattern.LowAr;
                 }
 

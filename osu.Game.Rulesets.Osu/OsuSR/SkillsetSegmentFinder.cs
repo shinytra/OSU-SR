@@ -88,9 +88,11 @@ namespace osu.Game.Rulesets.Osu.OsuSR
             Skillset.Alt => 0.5,
             Skillset.FingerControl => 0.35,
             // Tech and sliders are a few special notes among regular ones.
-            Skillset.Tech => 0.3,
+            // OSU SR: tech at a quarter of the notes (as many as a label needs): structure is spread over a part, and a tech part is rated as a whole.
+            Skillset.Tech => 0.25,
             Skillset.Sliders => 0.25,
-            Skillset.LowAr => 0.7,
+            // Low AR is all the notes of a low AR map but its streams and sparse bits: half of a part is enough, the hardest to read wins.
+            Skillset.LowAr => 0.5,
             Skillset.Reading => 0.3,
             _ => throw new ArgumentOutOfRangeException(nameof(skillset), skillset, null),
         };
@@ -224,6 +226,9 @@ namespace osu.Game.Rulesets.Osu.OsuSR
                 // Reading skillsets are rated too when a combo could use them (tech + reading...), but they never become labels.
                 var rated = candidates.Concat(reading_skillsets.Where(r => sums[r].Purity(first, last) >= SkillsetCombinations.COMBO_MIN_SHARE)).ToList();
 
+                // OSU SR: each note is kept with the one before it. Lazer rates a note by the move into it (distance, rhythm, angle from the previous one):
+                // without the previous note, a jump after a stream is rated as a jump from the note before the stream, and a rhythm change or a spacing
+                // against the rhythm loses what it changes from. Rating the notes alone made the skillsets of a few notes among others (tech: 1.6★ in a 6.4★ map) collapse.
                 HashSet<double> timesOf(IEnumerable<Skillset> skillsets)
                 {
                     var patterns = skillsets.Aggregate(NotePattern.None, (all, s) => all | PatternsFor(s));
@@ -231,12 +236,20 @@ namespace osu.Game.Rulesets.Osu.OsuSR
 
                     for (int i = first; i <= last; i++)
                     {
-                        if ((profile.Notes[i].Pattern & patterns) != 0)
-                            times.Add(objects[i].StartTime);
+                        if ((profile.Notes[i].Pattern & patterns) == 0)
+                            continue;
+
+                        times.Add(objects[i].StartTime);
+
+                        if (i > first)
+                            times.Add(objects[i - 1].StartTime);
                     }
 
                     return times;
                 }
+
+                // OSU SR: a part of a property skillset (tech, low AR, reading) is played, and rated, as a whole: what makes it hard is how all of its notes go together.
+                bool asAWhole = SkillsetCombinations.PROPERTY_SKILLSETS.Contains(segment.Skillset);
 
                 // One real skillset (or none): the part as it is.
                 if (rated.Count <= 1)
@@ -257,7 +270,7 @@ namespace osu.Game.Rulesets.Osu.OsuSR
                 var weighted = Weights.Adjust(rawStars);
                 var retained = candidates.Count == 0 ? candidates : candidates.Where(l => weighted[l] >= candidates.Max(c => weighted[c]) * LABEL_STAR_RATIO).ToList();
 
-                if (retained.Count == 0)
+                if (retained.Count == 0 || asAWhole)
                 {
                     return segment with
                     {

@@ -43,11 +43,15 @@ namespace osu.Game.OsuSR
         };
 
         /// <summary>
-        /// Skillsets that are a property of a whole part rather than a kind of note: how hard it is to read (low AR, overlaps).
-        /// Their notes are the very jumps, alt or bursts of the part, so they would always be "dominated" by those: they never compete with the note skillsets
-        /// for a part (see <see cref="Dominant"/>), and a part found for one of them is played for it whatever the stars of its notes.
+        /// Skillsets that are a property of a whole part rather than a kind of note: how it is built (tech: spacing against the rhythm, slider shapes and speeds)
+        /// and how hard it is to read (low AR, overlaps). Their notes are the very jumps, alt or bursts of the part (a note going against the rhythm is a jump too),
+        /// and rating them alone means little (what makes them hard is the notes around them), so:
+        /// <list type="bullet">
+        /// <item>they never compete with the note skillsets for a part (see <see cref="Dominant"/>): a part found for one of them is played for it whatever the stars of its notes;</item>
+        /// <item>a part found for one of them is rated as a whole (the finder's StarRating is the whole part's), on its own coefficient (see <see cref="SkillsetWeights.AdjustedStars"/>).</item>
+        /// </list>
         /// </summary>
-        public static readonly IReadOnlyList<Skillset> PROPERTY_SKILLSETS = new[] { Skillset.LowAr, Skillset.Reading };
+        public static readonly IReadOnlyList<Skillset> PROPERTY_SKILLSETS = new[] { Skillset.Tech, Skillset.LowAr, Skillset.Reading };
 
         /// <summary>
         /// A skillset counts as one of a part's labels if its weighted stars are at least this share of the hardest label's
@@ -77,9 +81,9 @@ namespace osu.Game.OsuSR
         public static double MinimumShare(Skillset skillset) => skillset switch
         {
             Skillset.FingerControl => 0.35,
-            Skillset.Tech => 0.30,
+            Skillset.Tech => 0.25,
             Skillset.Sliders => 0.25,
-            Skillset.LowAr => 0.7,
+            Skillset.LowAr => 0.5,
             Skillset.Reading => 0.3,
             _ => DOMINANT_MIN_SHARE,
         };
