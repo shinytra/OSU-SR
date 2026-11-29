@@ -305,7 +305,7 @@ namespace osu.Game.OsuSR.Screens
                                         Direction = FillDirection.Vertical,
                                         Padding = new MarginPadding(15),
                                         Spacing = new Vector2(0, 10),
-                                        Children = new Drawable[]
+                                        Children = new[]
                                         {
                                             section("Skillsets", "plusieurs = passages mélangés", colours),
                                             new GridContainer
