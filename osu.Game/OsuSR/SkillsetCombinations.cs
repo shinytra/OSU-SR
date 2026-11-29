@@ -48,7 +48,7 @@ namespace osu.Game.OsuSR
         /// and rating them alone means little (what makes them hard is the notes around them), so:
         /// <list type="bullet">
         /// <item>they never compete with the note skillsets for a part (see <see cref="Dominant"/>): a part found for one of them is played for it whatever the stars of its notes;</item>
-        /// <item>a part found for one of them is rated as a whole (the finder's StarRating is the whole part's), on its own coefficient (see <see cref="SkillsetWeights.AdjustedStars"/>).</item>
+        /// <item>a part found for one of them is rated as a whole (the finder's StarRating is the whole part's).</item>
         /// </list>
         /// </summary>
         public static readonly IReadOnlyList<Skillset> PROPERTY_SKILLSETS = new[] { Skillset.Tech, Skillset.LowAr, Skillset.Reading };

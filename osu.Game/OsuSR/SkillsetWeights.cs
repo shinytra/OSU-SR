@@ -16,8 +16,7 @@ namespace osu.Game.OsuSR
     /// compared with another skillset's or with the player's star range:
     /// <list type="bullet">
     /// <item>which skillsets a part really has (see <see cref="SkillsetCombinations.LABEL_STAR_RATIO"/>),</item>
-    /// <item>whether the skillsets of a combo are at a similar level (see <see cref="SkillsetCombinations.IsCoherent"/>),</item>
-    /// <item>the session's star range (see <see cref="AdjustedStars"/>).</item>
+    /// <item>whether the skillsets of a combo are at a similar level (see <see cref="SkillsetCombinations.IsCoherent"/>).</item>
     /// </list>
     /// They are applied after lazer's calculation, never inside it. The coefficients are kept in <c>osu-sr/skillset-coefficients.json</c>
     /// (created with the defaults the first time), where they can be edited; changing them makes the analysis of the library run again.
@@ -105,6 +104,13 @@ namespace osu.Game.OsuSR
 
             return Adjust(main, stars);
         }
+
+        /// <summary>
+        /// The real difficulty of a part: the osu! star rating of the part alone, with no coefficient. It is what the session's star range applies to
+        /// (a skillset's own scale is too abstract once several skillsets are mixed). Null if it was not rated yet.
+        /// </summary>
+        // OSU SR: the star range follows the played section's own difficulty, not its skillset's adjusted scale (AdjustedStars is kept for comparing skillsets).
+        public static double? SectionStars(MapSegment segment) => segment.StarRating;
 
         /// <summary>Identifies these values, so what was analysed with other weights isn't reused.</summary>
         public string Signature => string.Join(",", values.OrderBy(p => p.Key).Select(p => p.Value.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)));
