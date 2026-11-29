@@ -10,6 +10,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Tasks;
+using osu.Framework.Extensions;
 using osu.Framework.Logging;
 
 namespace osu.Game.OsuSR.Versus
@@ -46,6 +47,7 @@ namespace osu.Game.OsuSR.Versus
         private readonly object stateLock = new object();
 
         private TcpListener? listener;
+        private VersusNat? nat;
         private VersusConnection? connection;
         private IReadOnlyCollection<string> localLibrary = Array.Empty<string>();
         private volatile bool endOfSeries;
@@ -63,6 +65,9 @@ namespace osu.Game.OsuSR.Versus
         public volatile string Status = string.Empty;
 
         public volatile string? OpponentName;
+
+        /// <summary>The host's room code, once found: what the guest pastes to join.</summary>
+        public volatile string? RoomCode;
 
         /// <summary>The MD5 of every osu! beatmap the opponent has, once they sent it.</summary>
         public volatile IReadOnlySet<string>? OpponentLibrary;
@@ -120,7 +125,32 @@ namespace osu.Game.OsuSR.Versus
                 return;
             }
 
-            Status = $"En attente d'un adversaire sur le port {port}…";
+            Status = $"En attente d'un adversaire sur le port {port}… (recherche du code du salon)";
+            StateChanged?.Invoke();
+
+            nat = new VersusNat(port);
+            var natTask = nat.OpenAsync(lifetime.Token);
+
+            natTask.ContinueWith(t =>
+            {
+                if (lifetime.IsCancellationRequested || connection != null)
+                    return;
+
+                var (address, opened) = t.IsCompletedSuccessfully ? t.GetResultSafely() : (null, false);
+
+                if (address == null)
+                {
+                    Status = $"En attente d'un adversaire sur le port {port}. Adresse publique introuvable (pas d'internet ?) : l'adversaire doit te joindre par réseau privé (Tailscale, ZeroTier, réseau local).";
+                }
+                else
+                {
+                    RoomCode = VersusRoomCode.Encode(address, port);
+                    Status = $"Code du salon : {RoomCode} (à envoyer à l'adversaire). "
+                             + (opened ? "Port ouvert automatiquement (UPnP)." : "Ton routeur n'a pas ouvert le port tout seul (UPnP absent ou refusé) : ouvre le port TCP " + port + " à la main, ou utilise Tailscale / ZeroTier.");
+                }
+
+                StateChanged?.Invoke();
+            });
 
             new Thread(() => acceptLoop(port)) { Name = "OSU SR versus listener", IsBackground = true }.Start();
         }
@@ -419,6 +449,7 @@ namespace osu.Game.OsuSR.Versus
         public void Dispose()
         {
             lifetime.Cancel();
+            nat?.Dispose();
 
             try
             {

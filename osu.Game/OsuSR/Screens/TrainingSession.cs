@@ -176,6 +176,11 @@ namespace osu.Game.OsuSR.Screens
         private long? versusLastScore;
         private Action? pendingVersusStart;
         private FillFlowContainer versusPanel = null!;
+        private Drawable versusHeader = null!;
+        private RoundedButton versusCopyButton = null!;
+
+        [Resolved]
+        private Clipboard clipboard { get; set; } = null!;
         private OsuSpriteText versusStatusText = null!;
         private RoundedButton versusHostButton = null!;
         private RoundedButton versusJoinButton = null!;
@@ -235,11 +240,14 @@ namespace osu.Game.OsuSR.Screens
 
         private SeriesPlayer? currentSeriesPlayer;
         private bool running;
+        private readonly bool versusScreen;
 
         /// <param name="skillsets">The skillsets to train. Defaults to the ones picked last. They can be changed on the setup panel.</param>
         /// <param name="finder">Overrides how segments are found (for tests). Defaults to the osu! ruleset's finder.</param>
-        public TrainingSession(IEnumerable<Skillset>? skillsets = null, ISkillsetSegmentFinder? finder = null)
+        /// <param name="versusScreen">Shows the versus (P2P) setup instead of the training one, with settings of its own. Both play the same series.</param>
+        public TrainingSession(IEnumerable<Skillset>? skillsets = null, ISkillsetSegmentFinder? finder = null, bool versusScreen = false)
         {
+            this.versusScreen = versusScreen;
             startingSkillsets = skillsets?.ToArray();
 
             finderOverride = finder;
@@ -260,7 +268,7 @@ namespace osu.Game.OsuSR.Screens
             weightsSignature = weights.Signature;
             baseCache = new SegmentCache(storage);
             // The setup of the last session (skillsets, range, mods, series options) is restored, and kept whenever something changes.
-            settings = SessionSettings.Load(storage);
+            settings = SessionSettings.Load(storage, versusScreen ? SessionSettings.VERSUS_FILE : SessionSettings.DEFAULT_FILE);
             MinimumStars.Value = settings.MinimumStars;
             MaximumStars.Value = Math.Max(settings.MinimumStars, settings.MaximumStars);
             MaximumDuration.Value = Math.Max(5, settings.MaximumDuration);
@@ -275,7 +283,7 @@ namespace osu.Game.OsuSR.Screens
             SeriesLength.Value = settings.SeriesLength;
             MixMode.Value = settings.MixMode;
             LongStreams.Value = settings.LongStreams;
-            VersusEnabled.Value = settings.VersusEnabled;
+            VersusEnabled.Value = versusScreen;
             VersusSendMissingMaps.Value = settings.VersusSendMissingMaps;
             VersusName.Value = settings.VersusName;
             VersusAddress.Value = settings.VersusAddress;
@@ -430,6 +438,7 @@ namespace osu.Game.OsuSR.Screens
                                             {
                                                 LabelText = "Mode série (aucune pause entre les passages)",
                                                 Current = SeriesMode,
+                                                Alpha = versusScreen ? 0 : 1, // the versus is always a series
                                             },
                                             seriesOptions = new FillFlowContainer
                                             {
@@ -453,14 +462,11 @@ namespace osu.Game.OsuSR.Screens
                                                     {
                                                         LabelText = "Difficulté adaptative (selon ta précision)",
                                                         Current = AdaptiveDifficulty,
+                                                        Alpha = versusScreen ? 0 : 1, // both players play the same parts
                                                     },
                                                 },
                                             },
-                                            new SettingsCheckbox
-                                            {
-                                                LabelText = "Versus P2P (WIP)",
-                                                Current = VersusEnabled,
-                                            },
+                                            versusHeader = section("Versus P2P (WIP)", "deux joueurs, même série, scores en direct", colours),
                                             versusPanel = new FillFlowContainer
                                             {
                                                 RelativeSizeAxes = Axes.X,
@@ -476,7 +482,7 @@ namespace osu.Game.OsuSR.Screens
                                                     },
                                                     new SettingsTextBox
                                                     {
-                                                        LabelText = $"Adresse de l'hôte (IP ou nom, port {VersusSession.DEFAULT_PORT} par défaut, ex. 192.168.1.20:7270)",
+                                                        LabelText = "Code du salon de l'hôte (ou adresse IP:port)",
                                                         Current = VersusAddress,
                                                     },
                                                     new SettingsCheckbox
@@ -493,8 +499,19 @@ namespace osu.Game.OsuSR.Screens
                                                     versusJoinButton = new RoundedButton
                                                     {
                                                         RelativeSizeAxes = Axes.X,
-                                                        Text = "Rejoindre l'adresse ci-dessus",
+                                                        Text = "Rejoindre le salon",
                                                         Action = joinGame,
+                                                    },
+                                                    versusCopyButton = new RoundedButton
+                                                    {
+                                                        RelativeSizeAxes = Axes.X,
+                                                        Text = "Copier le code du salon",
+                                                        Alpha = 0,
+                                                        Action = () =>
+                                                        {
+                                                            if (versus?.RoomCode is string code)
+                                                                clipboard.SetText(code);
+                                                        },
                                                     },
                                                     versusDisconnectButton = new RoundedButton
                                                     {
@@ -598,6 +615,7 @@ namespace osu.Game.OsuSR.Screens
             VersusEnabled.BindValueChanged(v =>
             {
                 versusPanel.Alpha = v.NewValue ? 1 : 0;
+                versusHeader.Alpha = v.NewValue ? 1 : 0;
 
                 if (!v.NewValue)
                     closeVersus();
@@ -726,7 +744,8 @@ namespace osu.Game.OsuSR.Screens
             // Nothing is analysed again here: every skillset is indexed once, picking skillsets only filters what was found.
 
             string separator = MixMode.Value == SkillsetMixMode.Combo ? " + " : " / ";
-            titleText.Text = selected.Length == 0 ? "Session continue" : $"Session continue : {string.Join(separator, selected.Select(s => s.GetDescription()))}";
+            string title = versusScreen ? "Versus P2P (WIP)" : "Session continue";
+            titleText.Text = selected.Length == 0 ? title : $"{title} : {string.Join(separator, selected.Select(s => s.GetDescription()))}";
             refreshStartButton();
         }
 
@@ -749,6 +768,11 @@ namespace osu.Game.OsuSR.Screens
                 case { Role: VersusRole.Host }:
                     startButton.Text = "Commencer le versus";
                     startButton.Enabled.Value = hasSkillsets;
+                    break;
+
+                case null when versusScreen:
+                    startButton.Text = "Héberge ou rejoins une partie d'abord";
+                    startButton.Enabled.Value = false;
                     break;
 
                 default:
@@ -1548,20 +1572,6 @@ namespace osu.Game.OsuSR.Screens
 
         #region Versus (WIP)
 
-        private int versusPort(string address, out string host)
-        {
-            host = address.Trim();
-            int colon = host.LastIndexOf(':');
-
-            if (colon > 0 && !host.EndsWith(']') && int.TryParse(host[(colon + 1)..], NumberStyles.None, CultureInfo.InvariantCulture, out int port) && port is > 0 and < 65536)
-            {
-                host = host[..colon];
-                return port;
-            }
-
-            return VersusSession.DEFAULT_PORT;
-        }
-
         private VersusSession createVersus()
         {
             closeVersus();
@@ -1591,7 +1601,7 @@ namespace osu.Game.OsuSR.Screens
                 return;
 
             var session = createVersus();
-            session.Host(versusPort(VersusAddress.Value, out _));
+            session.Host(VersusSession.DEFAULT_PORT);
             onVersusStateChanged();
         }
 
@@ -1600,7 +1610,9 @@ namespace osu.Game.OsuSR.Screens
             if (running || string.IsNullOrWhiteSpace(VersusAddress.Value))
                 return;
 
-            int port = versusPort(VersusAddress.Value, out string host);
+            if (!VersusRoomCode.TryDecode(VersusAddress.Value, VersusSession.DEFAULT_PORT, out string host, out int port))
+                return;
+
             createVersus().Join(host, port);
             onVersusStateChanged();
         }
@@ -1639,6 +1651,7 @@ namespace osu.Game.OsuSR.Screens
             versusHostButton.Enabled.Value = !active && !running;
             versusJoinButton.Enabled.Value = !active && !running;
             versusDisconnectButton.Alpha = active ? 1 : 0;
+            versusCopyButton.Alpha = versus?.RoomCode != null && !versus.IsConnected ? 1 : 0;
             refreshStartButton();
 
             // The opponent left before the start: nobody to wait for.

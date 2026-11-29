@@ -19,7 +19,12 @@ namespace osu.Game.OsuSR
     public class SessionSettings
     {
         private const string directory = "osu-sr";
-        private const string file = "session-settings.json";
+        public const string DEFAULT_FILE = "session-settings.json";
+        public const string VERSUS_FILE = "versus-settings.json";
+
+        /// <summary>The file in <c>osu-sr</c> these settings are kept in: the versus screen has its own, so it doesn't change the training setup.</summary>
+        [JsonIgnore]
+        public string FileName { get; set; } = DEFAULT_FILE;
 
         public List<string> Skillsets { get; set; } = new List<string> { nameof(Skillset.Jumps) };
         public double MinimumStars { get; set; } = 4;
@@ -96,26 +101,27 @@ namespace osu.Game.OsuSR
             Skillsets = migrated.Distinct().ToList();
         }
 
-        public static SessionSettings Load(Storage storage)
+        public static SessionSettings Load(Storage storage, string file = DEFAULT_FILE)
         {
             try
             {
                 storage = storage.GetStorageForDirectory(directory);
 
                 if (!storage.Exists(file))
-                    return new SessionSettings();
+                    return new SessionSettings { FileName = file };
 
                 using var stream = storage.GetStream(file);
                 using var reader = new System.IO.StreamReader(stream);
                 // Replace, not add to, the lists that have a default: otherwise the default skillset (Jumps) would come back every time the settings are loaded.
                 var settings = JsonConvert.DeserializeObject<SessionSettings>(reader.ReadToEnd(), new JsonSerializerSettings { ObjectCreationHandling = ObjectCreationHandling.Replace }) ?? new SessionSettings();
                 settings.Migrate();
+                settings.FileName = file;
                 return settings;
             }
             catch (Exception ex)
             {
                 Logger.Log($"OSU SR: could not read the session settings ({ex.Message}), using the defaults");
-                return new SessionSettings();
+                return new SessionSettings { FileName = file };
             }
         }
 
@@ -125,7 +131,7 @@ namespace osu.Game.OsuSR
             {
                 storage = storage.GetStorageForDirectory(directory);
 
-                using var output = storage.CreateFileSafely(file);
+                using var output = storage.CreateFileSafely(FileName);
                 using var writer = new System.IO.StreamWriter(output);
                 writer.Write(JsonConvert.SerializeObject(this, Formatting.Indented));
             }
