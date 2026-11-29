@@ -18,6 +18,7 @@ namespace osu.Game.OsuSR
         /// <summary>
         /// Returns up to <paramref name="maxSegments"/> non-overlapping regular segments, hardest first, followed by the long ones (streams only,
         /// see <see cref="MapSegment.Long"/>) and the mixed ones for the combo mode (see <see cref="MapSegment.Mixed"/>).
+        /// The scarce skillsets get a few more regular segments than <paramref name="maxSegments"/> (see <see cref="SkillsetCombinations.SegmentsPerMap"/>), here and in the other finding methods.
         /// </summary>
         IReadOnlyList<MapSegment> FindSegments(IWorkingBeatmap beatmap, Skillset skillset, int maxSegments, CancellationToken cancellationToken = default);
 
@@ -49,7 +50,8 @@ namespace osu.Game.OsuSR
 
         /// <summary>
         /// Works out which skillsets each segment really has (a skillset needs a real share of the notes and a weighted star rating close to the hardest one's),
-        /// and the segment's star rating from those notes. Analyses the map once for all the segments.
+        /// and the segment's star rating from those notes (the whole segment's for a segment of a property skillset, see <see cref="SkillsetCombinations.PROPERTY_SKILLSETS"/>).
+        /// Analyses the map once for all the segments.
         /// </summary>
         IReadOnlyList<MapSegment> RefineSegments(IWorkingBeatmap beatmap, IReadOnlyList<MapSegment> segments, CancellationToken cancellationToken = default);
 

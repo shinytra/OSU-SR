@@ -131,6 +131,130 @@ namespace osu.Game.Tests.NonVisual.OsuSR
         }
 
         [Test]
+        public void TestDominantSkillsetIsPlayedAndWeakerOnesAreTolerated()
+        {
+            // Jumps with finger control in the same part (a common pair: rhythm changes between jumps), jumps clearly the hardest.
+            var segment = part(new[] { Skillset.Jumps, Skillset.FingerControl },
+                new Dictionary<Skillset, double> { [Skillset.Jumps] = 0.65, [Skillset.FingerControl] = 0.45 },
+                new Dictionary<Skillset, double> { [Skillset.Jumps] = 6.4, [Skillset.FingerControl] = 5.6 });
+
+            Assert.That(SkillsetCombinations.Dominant(segment), Is.EqualTo(Skillset.Jumps));
+            Assert.That(SkillsetCombinations.PlayableAs(segment, new[] { Skillset.Jumps }), Is.EqualTo(Skillset.Jumps));
+            Assert.That(SkillsetCombinations.PlayableAs(segment, new[] { Skillset.FingerControl }), Is.Null);
+
+            // The same window found for finger control is a jumps part too: it is played for jumps, as a jumps part.
+            var foundForFingerControl = segment with { Skillset = Skillset.FingerControl, Purity = 0.45 };
+            Assert.That(SkillsetCombinations.PlayableAs(foundForFingerControl, new[] { Skillset.Jumps }), Is.EqualTo(Skillset.Jumps));
+            Assert.That(SkillsetCombinations.PlayableAs(foundForFingerControl, new[] { Skillset.FingerControl }), Is.Null);
+
+            var played = SkillsetCombinations.PlayedAs(foundForFingerControl, Skillset.Jumps);
+            Assert.That(played.Skillset, Is.EqualTo(Skillset.Jumps));
+            Assert.That(played.Purity, Is.EqualTo(0.65));
+            Assert.That(played.Score, Is.EqualTo(1));
+
+            // Finger control dominating (weighted): a finger control part, not a jumps one.
+            var fingerControl = part(new[] { Skillset.Jumps, Skillset.FingerControl },
+                new Dictionary<Skillset, double> { [Skillset.Jumps] = 0.5, [Skillset.FingerControl] = 0.55 },
+                new Dictionary<Skillset, double> { [Skillset.Jumps] = 6.0, [Skillset.FingerControl] = 6.2 });
+
+            Assert.That(SkillsetCombinations.PlayableAs(fingerControl, new[] { Skillset.Jumps }), Is.Null);
+            Assert.That(SkillsetCombinations.PlayableAs(fingerControl, new[] { Skillset.FingerControl }), Is.EqualTo(Skillset.FingerControl));
+            Assert.That(SkillsetCombinations.PlayableAs(fingerControl, new[] { Skillset.Jumps, Skillset.FingerControl }), Is.EqualTo(Skillset.FingerControl));
+
+            // Mixed parts are only for combos.
+            Assert.That(SkillsetCombinations.PlayableAs(segment with { Mixed = true }, new[] { Skillset.Jumps }), Is.Null);
+        }
+
+        [Test]
+        public void TestDominantSkillsetNeedsARealShare()
+        {
+            // Found for streams, jumps the hardest skillset, but a third of the notes: mostly something else.
+            var segment = part(new[] { Skillset.Streams, Skillset.Jumps },
+                new Dictionary<Skillset, double> { [Skillset.Jumps] = 0.35, [Skillset.Streams] = 0.6 },
+                new Dictionary<Skillset, double> { [Skillset.Jumps] = 6.6, [Skillset.Streams] = 6.0 });
+
+            Assert.That(SkillsetCombinations.Dominant(segment), Is.EqualTo(Skillset.Jumps));
+            Assert.That(SkillsetCombinations.PlayableAs(segment, new[] { Skillset.Jumps }), Is.Null);
+            Assert.That(SkillsetCombinations.PlayableAs(segment, new[] { Skillset.Streams }), Is.Null);
+
+            // Skillsets that are a few special notes among others by nature need less (the same as the finder's purity for them).
+            var fingerControl = part(new[] { Skillset.Jumps, Skillset.FingerControl },
+                new Dictionary<Skillset, double> { [Skillset.FingerControl] = 0.37, [Skillset.Jumps] = 0.5 },
+                new Dictionary<Skillset, double> { [Skillset.FingerControl] = 6.4, [Skillset.Jumps] = 6.0 });
+
+            Assert.That(SkillsetCombinations.MinimumShare(Skillset.FingerControl), Is.LessThan(SkillsetCombinations.DOMINANT_MIN_SHARE));
+            Assert.That(SkillsetCombinations.PlayableAs(fingerControl, new[] { Skillset.FingerControl }), Is.EqualTo(Skillset.FingerControl));
+        }
+
+        [Test]
+        public void TestTiesGoToTheSkillsetThePartWasFoundFor()
+        {
+            var segment = part(new[] { Skillset.Bursts, Skillset.Jumps },
+                new Dictionary<Skillset, double> { [Skillset.Bursts] = 0.5, [Skillset.Jumps] = 0.5 },
+                new Dictionary<Skillset, double> { [Skillset.Bursts] = 6, [Skillset.Jumps] = 6 * weights[Skillset.Bursts] });
+
+            Assert.That(SkillsetCombinations.Dominant(segment), Is.EqualTo(Skillset.Bursts));
+            Assert.That(SkillsetCombinations.Dominant(segment with { Skillset = Skillset.Jumps }), Is.EqualTo(Skillset.Jumps));
+        }
+
+        [Test]
+        public void TestSpacedStreamsAreStreamsInBothDirections()
+        {
+            // A spaced streams part (labelled streams too), the spaced notes the hardest.
+            var spaced = part(new[] { Skillset.SpacedStreams, Skillset.Streams },
+                new Dictionary<Skillset, double> { [Skillset.SpacedStreams] = 0.6, [Skillset.Streams] = 0.8 },
+                new Dictionary<Skillset, double> { [Skillset.SpacedStreams] = 6.4, [Skillset.Streams] = 6.2 });
+
+            Assert.That(SkillsetCombinations.Dominant(spaced), Is.EqualTo(Skillset.SpacedStreams));
+
+            // Streams take spaced streams parts...
+            Assert.That(SkillsetCombinations.PlayableAs(spaced, new[] { Skillset.Streams }), Is.EqualTo(Skillset.Streams));
+            // ... and spaced streams are not blocked by the streams they always are too, even when the streams rate higher.
+            Assert.That(SkillsetCombinations.PlayableAs(spaced, new[] { Skillset.SpacedStreams }), Is.EqualTo(Skillset.SpacedStreams));
+
+            var streamsHarder = spaced with { LabelStars = weights.Adjust(new Dictionary<Skillset, double> { [Skillset.SpacedStreams] = 6.0, [Skillset.Streams] = 6.6 }) };
+            Assert.That(SkillsetCombinations.Dominant(streamsHarder), Is.EqualTo(Skillset.Streams));
+            Assert.That(SkillsetCombinations.PlayableAs(streamsHarder, new[] { Skillset.SpacedStreams }), Is.EqualTo(Skillset.SpacedStreams));
+            Assert.That(SkillsetCombinations.PlayableAs(streamsHarder, new[] { Skillset.Streams }), Is.EqualTo(Skillset.Streams));
+
+            // Spaced streams need the spaced streams label: a plain streams part is no spaced streams part.
+            var plain = part(new[] { Skillset.Streams },
+                new Dictionary<Skillset, double> { [Skillset.Streams] = 0.9, [Skillset.SpacedStreams] = 0.1 },
+                new Dictionary<Skillset, double> { [Skillset.Streams] = 6.2 });
+
+            Assert.That(SkillsetCombinations.PlayableAs(plain, new[] { Skillset.Streams }), Is.EqualTo(Skillset.Streams));
+            Assert.That(SkillsetCombinations.PlayableAs(plain, new[] { Skillset.SpacedStreams }), Is.Null);
+
+            // Spaced streams dominated by jumps: neither.
+            var jumps = part(new[] { Skillset.Jumps, Skillset.SpacedStreams, Skillset.Streams },
+                new Dictionary<Skillset, double> { [Skillset.Jumps] = 0.5, [Skillset.SpacedStreams] = 0.45, [Skillset.Streams] = 0.45 },
+                new Dictionary<Skillset, double> { [Skillset.Jumps] = 7, [Skillset.SpacedStreams] = 6.2, [Skillset.Streams] = 6.1 });
+
+            Assert.That(SkillsetCombinations.PlayableAs(jumps, new[] { Skillset.SpacedStreams }), Is.Null);
+            Assert.That(SkillsetCombinations.PlayableAs(jumps, new[] { Skillset.Streams }), Is.Null);
+            Assert.That(SkillsetCombinations.PlayableAs(jumps, new[] { Skillset.Jumps }), Is.EqualTo(Skillset.Jumps));
+        }
+
+        [Test]
+        public void TestReadingSkillsetsAreNotDominatedByTheNotesTheyAreRead()
+        {
+            // Low AR notes are the jumps of the part: low AR is played whatever its jumps' stars.
+            var lowAr = part(new[] { Skillset.Jumps },
+                new Dictionary<Skillset, double> { [Skillset.Jumps] = 0.8, [Skillset.LowAr] = 0.9 },
+                new Dictionary<Skillset, double> { [Skillset.Jumps] = 6.5, [Skillset.LowAr] = 5 });
+            lowAr = lowAr with { Skillset = Skillset.LowAr };
+
+            Assert.That(SkillsetCombinations.PlayableAs(lowAr, new[] { Skillset.LowAr }), Is.EqualTo(Skillset.LowAr));
+
+            // Played for jumps when jumps are picked too, but low AR first when both are picked.
+            Assert.That(SkillsetCombinations.PlayableAs(lowAr, new[] { Skillset.Jumps }), Is.EqualTo(Skillset.Jumps));
+            Assert.That(SkillsetCombinations.PlayableAs(lowAr, new[] { Skillset.Jumps, Skillset.LowAr }), Is.EqualTo(Skillset.LowAr));
+
+            // A part found for jumps is never played for a reading skillset (those have their own parts).
+            Assert.That(SkillsetCombinations.PlayableAs(lowAr with { Skillset = Skillset.Jumps }, new[] { Skillset.LowAr }), Is.Null);
+        }
+
+        [Test]
         public void TestPlayerSectionsAreJudgedByTheirLabel()
         {
             // A section the player added has no shares or stars per skillset: its skillset is all there is to it.
@@ -143,14 +267,34 @@ namespace osu.Game.Tests.NonVisual.OsuSR
         [Test]
         public void TestAdjustedStarsUseTheHardestLabel()
         {
-            var segment = part(new[] { Skillset.Jumps, Skillset.Tech },
-                new Dictionary<Skillset, double> { [Skillset.Jumps] = 0.5, [Skillset.Tech] = 0.5 },
-                new Dictionary<Skillset, double> { [Skillset.Jumps] = 6, [Skillset.Tech] = 6 });
+            var segment = part(new[] { Skillset.Jumps, Skillset.FingerControl },
+                new Dictionary<Skillset, double> { [Skillset.Jumps] = 0.5, [Skillset.FingerControl] = 0.5 },
+                new Dictionary<Skillset, double> { [Skillset.Jumps] = 6, [Skillset.FingerControl] = 6 });
 
-            // Tech's weighted stars are the highest: the part is rated on tech's scale.
-            Assert.That(weights.AdjustedStars(segment), Is.EqualTo(6 * weights[Skillset.Tech]).Within(1e-9));
+            // Finger control's weighted stars are the highest: the part is rated on finger control's scale.
+            Assert.That(weights.AdjustedStars(segment), Is.EqualTo(6 * weights[Skillset.FingerControl]).Within(1e-9));
             Assert.That(weights.AdjustedStars(segment with { StarRating = null }), Is.Null);
             Assert.That(weights.AdjustedStars(segment with { Labels = new List<Skillset>(), Skillset = Skillset.Streams }), Is.EqualTo(6 * weights[Skillset.Streams]).Within(1e-9));
+        }
+
+        [Test]
+        public void TestPropertyPartsAreRatedOnTheirOwnScale()
+        {
+            // A tech part is rated as a whole (its notes are jumps and finger control too): on tech's scale, and played for tech whatever its jumps' stars.
+            var tech = part(new[] { Skillset.Jumps, Skillset.FingerControl },
+                new Dictionary<Skillset, double> { [Skillset.Jumps] = 0.7, [Skillset.FingerControl] = 0.5, [Skillset.Tech] = 0.3 },
+                new Dictionary<Skillset, double> { [Skillset.Jumps] = 6.2, [Skillset.FingerControl] = 6, [Skillset.Tech] = 4.5 });
+            tech = tech with { Skillset = Skillset.Tech };
+
+            Assert.That(weights.AdjustedStars(tech), Is.EqualTo(6 * weights[Skillset.Tech]).Within(1e-9));
+            Assert.That(SkillsetCombinations.PlayableAs(tech, new[] { Skillset.Tech }), Is.EqualTo(Skillset.Tech));
+
+            // Tech never dominates a part found for something else: its notes are that something else's too.
+            var jumps = tech with { Skillset = Skillset.Jumps, Labels = new[] { Skillset.Jumps, Skillset.Tech }, LabelStars = weights.Adjust(new Dictionary<Skillset, double> { [Skillset.Jumps] = 6, [Skillset.Tech] = 6 }) };
+            Assert.That(SkillsetCombinations.Dominant(jumps), Is.EqualTo(Skillset.Jumps));
+            Assert.That(SkillsetCombinations.PlayableAs(jumps, new[] { Skillset.Jumps }), Is.EqualTo(Skillset.Jumps));
+            Assert.That(SkillsetCombinations.PlayableAs(jumps, new[] { Skillset.Tech }), Is.Null);
+            Assert.That(weights.AdjustedStars(jumps), Is.EqualTo(6 * weights[Skillset.Jumps]).Within(1e-9));
         }
 
         [Test]

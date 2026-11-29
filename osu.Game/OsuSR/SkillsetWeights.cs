@@ -89,16 +89,19 @@ namespace osu.Game.OsuSR
 
         /// <summary>
         /// The star rating of a part on the common scale, which the session's star range applies to: its star rating times the coefficient of its main skillset
-        /// (its hardest label, or the skillset it was found for). Null if it was not rated yet.
+        /// (its dominant label, see <see cref="SkillsetCombinations.Dominant"/>, or the skillset it was found for). A part of a property skillset
+        /// (tech, low AR, reading: see <see cref="SkillsetCombinations.PROPERTY_SKILLSETS"/>) is rated as a whole for that skillset, so its coefficient is that skillset's.
+        /// Null if it was not rated yet.
         /// </summary>
         public double? AdjustedStars(MapSegment segment)
         {
             if (segment.StarRating is not double stars)
                 return null;
 
-            var main = segment.Labels.Count == 0
+            // OSU SR: property skillsets never dominate a part (their notes are the others'): they don't set its scale either, unless the part was found for them.
+            var main = SkillsetCombinations.PROPERTY_SKILLSETS.Contains(segment.Skillset)
                 ? segment.Skillset
-                : segment.Labels.OrderByDescending(l => segment.LabelStars?.GetValueOrDefault(l) ?? 0).ThenByDescending(l => l == segment.Skillset).First();
+                : SkillsetCombinations.Dominant(segment) ?? segment.Skillset;
 
             return Adjust(main, stars);
         }

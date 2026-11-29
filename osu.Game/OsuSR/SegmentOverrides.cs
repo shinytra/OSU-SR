@@ -109,6 +109,22 @@ namespace osu.Game.OsuSR
             }
         }
 
+        /// <summary>
+        /// Whether the player corrected (excluded, retargeted or moved) a detected section of the map that is the same window as <paramref name="auto"/>, whatever skillset it was found for.
+        /// A session that plays a section for another skillset than the one it was found for (see <see cref="SkillsetCombinations.PlayableAs"/>) skips these:
+        /// the same window found for another skillset must not bring back what the player took out.
+        /// </summary>
+        public bool Covers(string mapHash, MapSegment auto)
+        {
+            lock (syncRoot)
+            {
+                if (!maps.TryGetValue(mapHash, out var list))
+                    return false;
+
+                return list.Any(o => !o.IsManual && o.Matches(auto with { Skillset = o.OriginalSkillset!.Value }));
+            }
+        }
+
         /// <summary>All the sections of a map, from every skillset the detection found them for, with the corrections applied. In time order.</summary>
         public IReadOnlyList<SectionEntry> Describe(string mapHash, IEnumerable<MapSegment> autoSegments)
         {

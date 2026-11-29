@@ -47,7 +47,7 @@ namespace osu.Game.OsuSR
         [Description("Sliders")]
         Sliders = 7,
 
-        /// <summary>Hard to read because of a low approach rate: many objects on screen at once.</summary>
+        /// <summary>Hard to read because of an approach rate that is low for the tempo (AR 9 or lower, 1.9+ beats of approach): many objects on screen at once.</summary>
         [Description("Low AR")]
         LowAr = 8,
 

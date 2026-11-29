@@ -210,14 +210,14 @@ namespace osu.Game.OsuSR.Versus
 
         public static string Encode(IPAddress address, int tcpPort, int udpPort, byte[]? roomSecret = null)
         {
-            var bytes = address.GetAddressBytes()
+            byte[] bytes = address.GetAddressBytes()
                                .Concat(new[] { (byte)(tcpPort >> 8), (byte)tcpPort, (byte)(udpPort >> 8), (byte)udpPort })
                                .Concat(roomSecret ?? Array.Empty<byte>())
                                .ToArray();
 
             var value = new BigInteger(bytes, isUnsigned: true, isBigEndian: true);
             int length = bytes.Length == plain_bytes ? plain_length : with_room_length;
-            var chars = new char[length];
+            char[] chars = new char[length];
 
             for (int i = length - 1; i >= 0; i--)
             {
@@ -253,7 +253,7 @@ namespace osu.Game.OsuSR.Versus
                     return false;
 
                 byte[] bytes = new byte[byteCount];
-                var raw = value.ToByteArray(isUnsigned: true, isBigEndian: true);
+                byte[] raw = value.ToByteArray(isUnsigned: true, isBigEndian: true);
                 raw.CopyTo(bytes, byteCount - raw.Length);
 
                 host = new IPAddress(bytes[..4]).ToString();

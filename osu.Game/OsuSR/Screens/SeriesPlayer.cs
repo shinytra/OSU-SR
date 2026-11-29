@@ -496,7 +496,7 @@ namespace osu.Game.OsuSR.Screens
                     var segment = parts[part].Segment;
                     double adjustment = feedback.ReportMisclassified(segment, parts[part].Beatmap.BeatmapInfo);
 
-                    feedbackText.Text = $"Noté « mal classé » ({segment.Skillset.GetDescription()} sera plus strict : +{adjustment:P0})";
+                    feedbackText.Text = $"Noté « mal classé » ({segment.FoundSkillset.GetDescription()} sera plus strict : +{adjustment:P0})";
                     feedbackText.FadeIn(100).Then().Delay(2500).FadeOut(500);
                 }
 

@@ -90,7 +90,7 @@ namespace osu.Game.OsuSR.Versus
         /// <summary>Waits until the other player's packets get through, for at most <paramref name="timeout"/> (or until cancelled). False if they didn't.</summary>
         public bool WaitConnected(TimeSpan timeout, CancellationToken token)
         {
-            var end = clock.ElapsedMilliseconds + (long)timeout.TotalMilliseconds;
+            long end = clock.ElapsedMilliseconds + (long)timeout.TotalMilliseconds;
 
             lock (sync)
             {
@@ -303,7 +303,7 @@ namespace osu.Game.OsuSR.Versus
                     keepalive = peerSeen && now - Volatile.Read(ref lastSent) >= keepalive_ms;
                 }
 
-                foreach (var packet in resend)
+                foreach (byte[] packet in resend)
                     transmit(packet);
 
                 if (punch || keepalive)
@@ -346,7 +346,7 @@ namespace osu.Game.OsuSR.Versus
                     Monitor.Wait(sync, 200);
                 }
 
-                var current = readable.Peek();
+                byte[] current = readable.Peek();
                 int n = Math.Min(count, current.Length - readOffset);
                 Buffer.BlockCopy(current, readOffset, buffer, offset, n);
                 readOffset += n;

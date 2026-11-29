@@ -29,6 +29,9 @@ namespace osu.Game.Rulesets.Osu.Tests.OsuSR
         private const double bpm = 180;
         private const double beat = 60_000 / bpm;
 
+        /// <summary>A beat at 200 BPM.</summary>
+        private const double fast_beat = 60_000 / 200.0;
+
         private readonly SkillsetSegmentFinder finder = new SkillsetSegmentFinder();
 
         [TestCase("801165")]
@@ -183,7 +186,7 @@ namespace osu.Game.Rulesets.Osu.Tests.OsuSR
 
             // Close, then wide: the stream becomes spaced once, where it widens.
             var widening = finder.Analyse(createBeatmap(line(0, beat / 4, Enumerable.Range(0, 60).Select(i => i < 30 ? 30f : 100f)))).Notes;
-            var spaced = widening.Select(n => n.Pattern.HasFlag(NotePattern.SpacedStream)).ToArray();
+            bool[] spaced = widening.Select(n => n.Pattern.HasFlag(NotePattern.SpacedStream)).ToArray();
 
             Assert.That(spaced.Take(20).Any(x => x), Is.False);
             Assert.That(spaced.Skip(40).All(x => x), Is.True);
@@ -328,7 +331,7 @@ namespace osu.Game.Rulesets.Osu.Tests.OsuSR
         [Test]
         public void TestLowArNeedsManyObjectsOnScreen()
         {
-            // 1/2 notes at 180 BPM: AR 8 shows 5 objects at once. AR 9 shows almost as many, but its approach time is too short to count as low AR.
+            // 1/2 notes at 180 BPM: AR 8 shows 5 objects at once. AR 9 shows almost as many, but its approach time (1.8 beats) is what hard maps use at that tempo.
             var low = finder.Analyse(createBeatmap(squareJumps(0, 60), approachRate: 8)).Notes;
             var normal = finder.Analyse(createBeatmap(squareJumps(0, 60), approachRate: 9)).Notes;
 
@@ -360,6 +363,128 @@ namespace osu.Game.Rulesets.Osu.Tests.OsuSR
 
             TestContext.Out.WriteLine(segment);
             Assert.That(segment.FirstObjectTime, Is.GreaterThanOrEqualTo(scattered_start - 1));
+        }
+
+        [Test]
+        public void TestLowArIsLowForTheTempo()
+        {
+            // AR 9 (600 ms) at 200 BPM: 2 beats of approach, 5 objects on screen with 1/2 notes: low AR (at 180 BPM it isn't, see above).
+            var fast = finder.Analyse(createBeatmap(scattered(0, 120, fast_beat / 2), approachRate: 9, beatLength: fast_beat)).Notes;
+            Assert.That(fast.Skip(2).Take(100).Count(n => n.Pattern.HasFlag(NotePattern.LowAr)), Is.GreaterThan(90));
+
+            // AR 9.3 is never low, whatever the tempo.
+            var high = finder.Analyse(createBeatmap(scattered(0, 120, fast_beat / 2), approachRate: 9.3f, beatLength: 60_000 / 240.0)).Notes;
+            Assert.That(high.Any(n => n.Pattern.HasFlag(NotePattern.LowAr)), Is.False);
+
+            // Double time makes AR 8 at 180 BPM a 500 ms approach: not low AR, however many beats it shows.
+            var doubleTime = finder.Analyse(createBeatmap(squareJumps(0, 60), approachRate: 8), new Mod[] { new OsuModDoubleTime() }).Notes;
+            Assert.That(doubleTime.Any(n => n.Pattern.HasFlag(NotePattern.LowAr)), Is.False);
+        }
+
+        [Test]
+        public void TestLowArPartIsRatedAsTheWholePart()
+        {
+            // A hard low AR map: jumps all over the place at 200 BPM with AR 9, and bursts between them (low AR too: a burst is not a stream).
+            var objects = new List<HitObject>();
+
+            for (int i = 0; i < 6; i++)
+            {
+                double start = i * 16 * fast_beat;
+                objects.AddRange(scattered(start, 16, fast_beat / 2));
+                objects.AddRange(line(start + 8 * fast_beat, fast_beat / 4, Enumerable.Repeat(20f, 7)));
+                objects.AddRange(scattered(start + 10 * fast_beat, 12, fast_beat / 2));
+            }
+
+            var beatmap = createBeatmap(objects, approachRate: 9, beatLength: fast_beat);
+            var refined = finder.FindRefinedSegments(beatmap, new[] { Skillset.LowAr, Skillset.Jumps }, 3);
+
+            Assert.That(refined[Skillset.LowAr], Is.Not.Empty);
+            Assert.That(refined[Skillset.Jumps], Is.Not.Empty);
+
+            foreach (var segment in refined[Skillset.LowAr])
+            {
+                TestContext.Out.WriteLine($"{segment}: {string.Join(", ", segment.LabelStars!.Select(p => $"{p.Key} {p.Value:N2}"))}");
+
+                // What is played is the whole part: that is what it is rated.
+                Assert.That(segment.StarRating, Is.EqualTo(finder.CalculateStarRating(beatmap, segment)).Within(1e-9));
+                Assert.That(finder.Weights.AdjustedStars(segment), Is.EqualTo(segment.StarRating * finder.Weights[Skillset.LowAr]).Within(1e-9));
+                Assert.That(SkillsetCombinations.PlayableAs(segment, new[] { Skillset.LowAr }), segment.Mixed ? Is.Null : Is.EqualTo(Skillset.LowAr));
+            }
+
+            // As hard as the jumps parts of the same map, not a fraction of them.
+            Assert.That(refined[Skillset.LowAr].Max(s => s.StarRating!.Value), Is.GreaterThan(refined[Skillset.Jumps].Max(s => s.StarRating!.Value) * 0.9));
+        }
+
+        [Test]
+        public void TestOverlapsAtAHighApproachRate()
+        {
+            // Back and forth 1/2 jumps at 180 BPM with AR 9.5 (525 ms): each note is under the one a beat later, the only object a beat or more later on screen.
+            // (A few pixels apart, so they are not stacked.)
+            var objects = Enumerable.Range(0, 120).Select(i => circle(i * beat / 2, new Vector2((i % 2 == 0 ? 100 : 400) + i / 2 % 4 * 5, 192))).ToList();
+            var beatmap = createBeatmap(objects, approachRate: 9.5f);
+            var notes = finder.Analyse(beatmap).Notes;
+
+            Assert.That(notes.Skip(2).Take(100).All(n => n.OverlapCount == 1 && n.Pattern.HasFlag(NotePattern.Overlap)));
+
+            var reading = finder.FindRefinedSegments(beatmap, new[] { Skillset.Reading }, 1)[Skillset.Reading];
+            Assert.That(reading, Is.Not.Empty);
+            Assert.That(reading[0].StarRating, Is.EqualTo(finder.CalculateStarRating(beatmap, reading[0])).Within(1e-9));
+        }
+
+        [Test]
+        public void TestTechPartsOfAHardMapAreRatedAsTheWholePart()
+        {
+            // A 6.4★ map: its tech parts used to be rated from their tech notes alone (about 3★, the jumps parts 5.3★).
+            var beatmap = GetBeatmap("2593923");
+            var refined = finder.FindRefinedSegments(beatmap, new[] { Skillset.Tech, Skillset.Jumps }, 3);
+            var tech = refined[Skillset.Tech];
+
+            Assert.That(tech, Is.Not.Empty);
+
+            foreach (var segment in tech)
+            {
+                TestContext.Out.WriteLine($"{segment}: {string.Join(", ", segment.LabelStars!.Select(p => $"{p.Key} {p.Value:N2}"))}");
+
+                Assert.That(segment.StarRating, Is.EqualTo(finder.CalculateStarRating(beatmap, segment)).Within(1e-9));
+                Assert.That(finder.Weights.AdjustedStars(segment), Is.EqualTo(segment.StarRating * finder.Weights[Skillset.Tech]).Within(1e-9));
+                Assert.That(SkillsetCombinations.PlayableAs(segment, new[] { Skillset.Tech }), segment.Mixed ? Is.Null : Is.EqualTo(Skillset.Tech));
+
+                // Tech notes rated with the move into each of them are rated as part of this map, not as a much easier map of scattered notes.
+                if (segment.LabelStars!.TryGetValue(Skillset.Tech, out double techStars))
+                    Assert.That(techStars, Is.GreaterThan(finder.Weights.Adjust(Skillset.Tech, segment.StarRating!.Value) * 0.6));
+            }
+
+            Assert.That(tech.Max(s => s.StarRating!.Value), Is.GreaterThan(refined[Skillset.Jumps].Max(s => s.StarRating!.Value) * 0.8));
+        }
+
+        [Test]
+        public void TestTechTriggersAreNotOnlyExtremeOnes()
+        {
+            // Sliders 2 beats long (on the grid), one every 3 beats, of the same speed.
+            HitObject shaped(int i, Vector2[] points) => new Slider
+            {
+                StartTime = i * beat * 3,
+                Position = new Vector2(150, 100),
+                Path = new SliderPath(PathType.LINEAR, points, 280),
+                SliderVelocityMultiplier = 1,
+            };
+
+            // A zigzag with three corners of 80° (240° in all): more than an S-curve, much less than the 270° it used to need.
+            var corner = new Vector2(70 * MathF.Cos(MathF.PI * 80 / 180), 70 * MathF.Sin(MathF.PI * 80 / 180));
+            var zigzag = new[] { Vector2.Zero, new Vector2(70, 0), new Vector2(70, 0) + corner, new Vector2(140, 0) + corner, new Vector2(140, 0) + corner * 2 };
+            var zigzags = finder.Analyse(createBeatmap(Enumerable.Range(0, 20).Select(i => shaped(i, zigzag)))).Notes;
+            Assert.That(zigzags.Count(n => n.Pattern.HasFlag(NotePattern.Tech)), Is.GreaterThan(zigzags.Count * 0.8));
+
+            // One corner (80°) is a plain slider.
+            var bent = new[] { Vector2.Zero, new Vector2(140, 0), new Vector2(140, 0) + corner * 2 };
+            Assert.That(finder.Analyse(createBeatmap(Enumerable.Range(0, 20).Select(i => shaped(i, bent)))).Notes.Any(n => n.Pattern.HasFlag(NotePattern.Tech)), Is.False);
+
+            // A quarter faster from one slider to the next is a velocity change to follow (it used to need 1.3 times); a tenth is not.
+            IEnumerable<HitObject> alternating(double ratio) => Enumerable.Range(0, 30).Select(i => slider(i * beat * 2, i % 2 == 0 ? 70 : 70 * ratio, 0, i % 2 == 0 ? 1 : ratio));
+
+            var quarter = finder.Analyse(createBeatmap(alternating(1.25))).Notes;
+            Assert.That(quarter.Count(n => n.Pattern.HasFlag(NotePattern.Tech)), Is.GreaterThan(quarter.Count * 0.8));
+            Assert.That(finder.Analyse(createBeatmap(alternating(1.1))).Notes.Any(n => n.Pattern.HasFlag(NotePattern.Tech)), Is.False);
         }
 
         [Test]
@@ -714,7 +839,7 @@ namespace osu.Game.Rulesets.Osu.Tests.OsuSR
         }
 
         [Test]
-        public void TestPartsArePlayedOnlyIfAllTheirSkillsetsArePicked()
+        public void TestPartsArePlayedForTheirDominantSkillset()
         {
             var mixed = new MapSegment
             {
@@ -725,17 +850,46 @@ namespace osu.Game.Rulesets.Osu.Tests.OsuSR
                 ObjectCount = 30,
                 Scores = new Dictionary<Skillset, double> { [Skillset.Jumps] = 1 },
                 Labels = new[] { Skillset.Jumps, Skillset.Streams },
+                Shares = new Dictionary<Skillset, double> { [Skillset.Jumps] = 0.6, [Skillset.Streams] = 0.4 },
+                LabelStars = new Dictionary<Skillset, double> { [Skillset.Jumps] = 6.5, [Skillset.Streams] = 6 },
             };
 
-            Assert.That(SkillsetCombinations.IsEligible(mixed, SkillsetCombinations.Allowed(new[] { Skillset.Jumps })), Is.False);
-            Assert.That(SkillsetCombinations.IsEligible(mixed, SkillsetCombinations.Allowed(new[] { Skillset.Jumps, Skillset.Streams })), Is.True);
+            // Jumps are the hardest: a jumps part (its streams are tolerated), not a streams one.
+            Assert.That(SkillsetCombinations.PlayableAs(mixed, new[] { Skillset.Jumps }), Is.EqualTo(Skillset.Jumps));
+            Assert.That(SkillsetCombinations.PlayableAs(mixed, new[] { Skillset.Streams }), Is.Null);
+            Assert.That(SkillsetCombinations.PlayableAs(mixed, new[] { Skillset.Jumps, Skillset.Streams }), Is.EqualTo(Skillset.Jumps));
 
-            // Spaced streams are streams: a jumps + spaced streams part is fine for jumps + streams.
-            Assert.That(SkillsetCombinations.IsEligible(mixed with { Labels = new[] { Skillset.Jumps, Skillset.Streams, Skillset.SpacedStreams } },
-                SkillsetCombinations.Allowed(new[] { Skillset.Jumps, Skillset.Streams })), Is.True);
+            // A part found for how it is read (reading...) isn't kept out by the skillsets of its notes.
+            Assert.That(SkillsetCombinations.PlayableAs(mixed with { Skillset = Skillset.Reading, Shares = new Dictionary<Skillset, double> { [Skillset.Reading] = 0.5 } },
+                new[] { Skillset.Reading }), Is.EqualTo(Skillset.Reading));
+        }
 
-            // A part found for how it is played (reading...) isn't kept out by the skillsets of its notes.
-            Assert.That(SkillsetCombinations.IsEligible(mixed with { Skillset = Skillset.Reading }, SkillsetCombinations.Allowed(new[] { Skillset.Reading })), Is.True);
+        [Test]
+        public void TestMinimumSharesAreTheFinderPurities()
+        {
+            // A part found for a skillset always has the share it needs to be played for it.
+            foreach (var skillset in Enum.GetValues<Skillset>())
+            {
+                double purity = SkillsetSegmentFinder.DefaultMinimumPurity(skillset);
+                double expected = SkillsetCombinations.PROPERTY_SKILLSETS.Contains(skillset) ? purity : Math.Min(SkillsetCombinations.DOMINANT_MIN_SHARE, purity);
+
+                Assert.That(SkillsetCombinations.MinimumShare(skillset), Is.EqualTo(expected), skillset.ToString());
+            }
+        }
+
+        [Test]
+        public void TestScarceSkillsetsKeepMorePartsPerMap()
+        {
+            // 100 s of 1/2 jumps at AR 8 (low AR all along) and 4 s breaks every 12 s: many separate parts of both skillsets.
+            var objects = new List<HitObject>();
+
+            for (int i = 0; i < 8; i++)
+                objects.AddRange(scattered(i * 16_000, 72, beat / 2));
+
+            var found = new SkillsetSegmentFinder { MinimumPurity = 0.3 }.FindSegments(createBeatmap(objects, approachRate: 8), new[] { Skillset.Jumps, Skillset.LowAr }, 3);
+
+            Assert.That(found[Skillset.Jumps].Count(s => !s.Mixed), Is.EqualTo(3));
+            Assert.That(found[Skillset.LowAr].Count(s => !s.Mixed), Is.EqualTo(3 + SkillsetCombinations.SCARCE_EXTRA_SEGMENTS));
         }
 
         [Test]

@@ -3,7 +3,6 @@
 
 using System;
 using System.Collections.Concurrent;
-using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
@@ -130,7 +129,7 @@ namespace osu.Game.OsuSR.Versus
 
         private void sendStream(string hash, string name, Stream stream, CancellationToken token)
         {
-            var buffer = new byte[chunk_size];
+            byte[] buffer = new byte[chunk_size];
             int read;
 
             while ((read = stream.Read(buffer, 0, buffer.Length)) > 0)

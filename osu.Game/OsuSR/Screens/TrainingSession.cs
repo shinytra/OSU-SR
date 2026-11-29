@@ -4,9 +4,8 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
-using System.Globalization;
-using System.IO;
 using System.Diagnostics;
+using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -17,10 +16,10 @@ using osu.Framework.Extensions;
 using osu.Framework.Graphics;
 using osu.Framework.Graphics.Containers;
 using osu.Framework.Graphics.Shapes;
-using osu.Framework.Threading;
 using osu.Framework.Logging;
 using osu.Framework.Platform;
 using osu.Framework.Screens;
+using osu.Framework.Threading;
 using osu.Game.Beatmaps;
 using osu.Game.Database;
 using osu.Game.Graphics;
@@ -55,11 +54,8 @@ namespace osu.Game.OsuSR.Screens
         /// <remarks>Some skillsets only exist in a few maps, so this is generous.</remarks>
         private const int max_attempts = 150;
 
-        /// <summary>How many of the last maps played are avoided in a series, so it doesn't come back to the same few.</summary>
         /// <summary>Survival: how many stars harder than the chosen range the parts may get.</summary>
         private const double survival_star_reach = 4;
-
-        private const int recent_maps_to_avoid = 6;
 
         /// <summary>How much of the build-up before the hard part (the pre-drop) a series part includes at most (ms).</summary>
         public const double PRE_DROP = 12_000;
@@ -254,6 +250,12 @@ namespace osu.Game.OsuSR.Screens
 
         /// <summary>Skillsets of the segments started so far this session, oldest first (the one playing included).</summary>
         private readonly List<Skillset> startedSkillsets = new List<Skillset>();
+
+        /// <summary>
+        /// OSU SR: the maps and sections played so far this session (the one playing included), so the next ones come from other maps for a while
+        /// (how long depends on how many maps have a fitting part, see <see cref="PlayHistory.MemoryFor"/>). A series keeps its own, on its feed's thread.
+        /// </summary>
+        private readonly PlayHistory playHistory = new PlayHistory();
 
         private Guid? currentBeatmapId;
         private double? currentBpm;
@@ -1087,6 +1089,7 @@ namespace osu.Game.OsuSR.Screens
             Volatile.Write(ref sessionRunning, true);
             results.Clear();
             startedSkillsets.Clear();
+            playHistory.Clear();
             currentBeatmapId = null;
             currentBpm = null;
             lastResultText.Text = string.Empty;
@@ -1156,17 +1159,16 @@ namespace osu.Game.OsuSR.Screens
             var skillsets = SelectedSkillsets;
             bool preferTagged = PreferTaggedMaps.Value;
             double? previousBpm = MatchBpm.Value ? currentBpm : null;
-            var excluded = currentBeatmapId ?? results.LastOrDefault()?.Segment.BeatmapID;
             var recent = startedSkillsets.ToArray();
             var choice = new SegmentChoice(skillsets, MixMode.Value, LongStreams.Value);
             finder.PurityAdjustments = Feedback.PurityAdjustments;
 
-            var recentMaps = excluded is Guid id ? new[] { id } : Array.Empty<Guid>();
+            var history = playHistory.Snapshot();
             var wantedDuration = duration;
 
             return Task.Run(() =>
             {
-                var found = findNextSegment(loadPool(skillsets, min, max, preferTagged, IncludeUnknownStatus.Value), choice, min, max, previousBpm, recentMaps, recent, wantedDuration, cancellationToken);
+                var found = findNextSegment(loadPool(skillsets, min, max, preferTagged, IncludeUnknownStatus.Value), choice, min, max, previousBpm, history, recent, wantedDuration, cancellationToken);
 
                 if (found is not { } part)
                     return found;
@@ -1256,34 +1258,85 @@ namespace osu.Game.OsuSR.Screens
         private record SegmentChoice(Skillset[] Skillsets, SkillsetMixMode Mode, bool LongStreams)
         {
             public bool IsCombo => Mode == SkillsetMixMode.Combo && Skillsets.Length > 1;
-
-            /// <summary>The skillsets parts may have (see <see cref="SkillsetCombinations.Allowed"/>).</summary>
-            public readonly IReadOnlySet<Skillset> Allowed = SkillsetCombinations.Allowed(Skillsets);
         }
 
         /// <summary>
-        /// Whether a part can be played for what the player asks: its star rating on the common scale (see <see cref="SkillsetWeights.AdjustedStars"/>) in range,
-        /// long streams only with the long option (and only then), and, with several skillsets, a part of picked skillsets only (alternate)
-        /// or a part that holds all of them at a similar level (combo, see <see cref="SkillsetCombinations.IsComboMatch"/>).
+        /// A part as it is played for what the player asks, or null if it can't be: with several skillsets, the picked one it is played for
+        /// (alternate, see <see cref="SkillsetCombinations.PlayableAs"/>: its dominant skillset, whatever it was found for), or a part that holds all of them
+        /// at a similar level (combo, see <see cref="SkillsetCombinations.IsComboMatch"/>); its star rating on the common scale (see <see cref="SkillsetWeights.AdjustedStars"/>) in range;
+        /// long streams only with the long option (and only then).
         /// </summary>
-        private bool fits(MapSegment segment, SegmentChoice choice, double minStars, double maxStars)
+        private MapSegment? playable(MapSegment segment, SegmentChoice choice, double minStars, double maxStars)
         {
-            if (finder.Weights.AdjustedStars(segment) is not double stars || stars < minStars || stars > maxStars)
-                return false;
-
-            if (segment.Long != (choice.LongStreams && segment.Skillset == Skillset.Streams))
-                return false;
+            MapSegment played;
 
             if (choice.IsCombo)
-                return SkillsetCombinations.IsComboMatch(segment, choice.Skillsets);
+            {
+                if (!SkillsetCombinations.IsComboMatch(segment, choice.Skillsets))
+                    return null;
 
-            // A part can have several skillsets: it is played if all of them are picked (so Jumps alone only gets pure jumps). Mixed parts are for combos only.
-            return !segment.Mixed && SkillsetCombinations.IsEligible(segment, choice.Allowed);
+                played = segment;
+            }
+            else
+            {
+                if (SkillsetCombinations.PlayableAs(segment, choice.Skillsets) is not Skillset skillset)
+                    return null;
+
+                played = SkillsetCombinations.PlayedAs(segment, skillset);
+            }
+
+            if (finder.Weights.AdjustedStars(played) is not double stars || stars < minStars || stars > maxStars)
+                return null;
+
+            if (played.Long != (choice.LongStreams && played.Skillset == Skillset.Streams))
+                return null;
+
+            return played;
         }
 
-        // candidates: the maps to pick from (see loadPool). recentMaps: maps played lately, which are skipped as long as there are others.
+        /// <summary>
+        /// The parts of an analysed map that can be played for what the player asks (see <see cref="playable"/>), each window once, with the player's corrections applied.
+        /// In the alternate mode, the parts found for every skillset are looked at (a finger control part dominated by jumps is a jumps part);
+        /// a part played for another skillset than the one it was found for is skipped when the player corrected the same window (under any skillset).
+        /// </summary>
+        private List<MapSegment> playableParts(Guid id, string hash, SegmentChoice choice, double minStars, double maxStars, SegmentDuration wantedDuration)
+        {
+            var adjustments = finder.PurityAdjustments;
+            var parts = new Dictionary<(double, double), (MapSegment Segment, bool Own)>();
+            var sources = choice.IsCombo ? choice.Skillsets : Enum.GetValues<Skillset>();
+
+            foreach (var skillset in sources)
+            {
+                if (!segmentCache.TryGet(hash, skillset, adjustments.GetValueOrDefault(skillset), out var found))
+                    continue;
+
+                var detected = new HashSet<MapSegment>(found, ReferenceEqualityComparer.Instance);
+
+                // OSU SR: the player's corrections (excluded sections, other skillsets or bounds) apply to what is played, not to the index.
+                foreach (var segment in segmentCache.WithOverrides(hash, skillset, found))
+                {
+                    if (playable(segment with { BeatmapID = id }, choice, minStars, maxStars) is not MapSegment played || !wantedDuration.Fits(played))
+                        continue;
+
+                    bool own = played.Skillset == segment.Skillset;
+
+                    if (!own && detected.Contains(segment) && segmentCache.Overrides.Covers(hash, segment))
+                        continue;
+
+                    // (The same window can be found for several skillsets: it is a candidate once, preferably as found for the skillset it is played for.)
+                    var window = (played.FirstObjectTime, played.EndTime);
+
+                    if (!parts.TryGetValue(window, out var existing) || (own && !existing.Own))
+                        parts[window] = (played, own);
+                }
+            }
+
+            return parts.Values.Select(p => p.Segment).ToList();
+        }
+
+        // candidates: the maps to pick from (see loadPool). history: what was played, whose maps and sections are skipped as long as there are others.
         private (WorkingBeatmap Beatmap, MapSegment Segment)? findNextSegment(
-            List<(Guid ID, double Weight, double BPM, string Hash)> candidates, SegmentChoice choice, double minStars, double maxStars, double? previousBpm, IReadOnlyCollection<Guid> recentMaps,
+            List<(Guid ID, double Weight, double BPM, string Hash)> candidates, SegmentChoice choice, double minStars, double maxStars, double? previousBpm, PlayHistory history,
             Skillset[] recentSkillsets, SegmentDuration wantedDuration, CancellationToken cancellationToken)
         {
             var pool = candidates;
@@ -1311,13 +1364,15 @@ namespace osu.Game.OsuSR.Screens
             var preference = skillsets.OrderBy(s => Array.LastIndexOf(recentSkillsets, s)).ThenBy(_ => Random.Shared.Next()).ToArray();
 
             // Parts already analysed (see startIndexing) are looked up instead of tried: filter all of them, then pick one at random.
-            var indexed = pickFromIndex(pool, choice, minStars, maxStars, recentMaps, recentSkillsets, wantedDuration);
+            var indexed = pickFromIndex(pool, choice, minStars, maxStars, history, recentSkillsets, wantedDuration);
 
             if (indexed != null)
                 return indexed;
 
             // Every map is tried at most once, in a random order (the favoured ones first); the ones played lately come last, so a small library never runs dry.
-            foreach (var id in tryOrder(pool, recentMaps).Take(max_attempts))
+            // (Only the last few maps go to the end: the pool is every map in range, and a memory sized from it would push a scarce skillset's few maps
+            // beyond the attempts. Which sections were played is checked on each map, below.)
+            foreach (var id in tryOrder(pool, history.RecentMaps(PlayHistory.MINIMUM_MEMORY)).Take(max_attempts))
             {
                 cancellationToken.ThrowIfCancellationRequested();
 
@@ -1344,30 +1399,21 @@ namespace osu.Game.OsuSR.Screens
                             segmentCache.Set(hash, skillset, adjustments.GetValueOrDefault(skillset), found.TryGetValue(skillset, out var s) ? s : Array.Empty<MapSegment>());
                     }
 
-                    // The first skillset in preference order that has a segment whose own star rating is in range.
+                    // The star rating of a segment is calculated once, then remembered with it.
                     foreach (var skillset in preference)
                     {
                         double adjustment = adjustments.GetValueOrDefault(skillset);
 
-                        if (!segmentCache.TryGet(hash, skillset, adjustment, out var segments))
-                            continue;
+                        if (segmentCache.TryGet(hash, skillset, adjustment, out var segments) && segments.Any(s => s.StarRating == null))
+                            segmentCache.Set(hash, skillset, adjustment, finder.RefineSegments(working, segments, cancellationToken));
+                    }
 
-                        // The star rating of a segment is calculated once, then remembered with it.
-                        if (segments.Any(s => s.StarRating == null))
-                        {
-                            segments = finder.RefineSegments(working, segments, cancellationToken);
-                            segmentCache.Set(hash, skillset, adjustment, segments);
-                        }
+                    // OSU SR: the first skillset in preference order that has a part in range (found for it, or for another skillset it dominates), not one played already.
+                    var parts = history.Filter(playableParts(id, hash, choice, minStars, maxStars, wantedDuration), _ => id, p => p);
 
-                        // OSU SR: the player's corrections apply to what is played, not to the index.
-                        segments = segmentCache.WithOverrides(hash, skillset, segments);
-
-                        if (segments.Count == 0)
-                            continue;
-
-                        var inRange = segments.Select(s => s with { BeatmapID = id })
-                                              .Where(s => fits(s, choice, minStars, maxStars) && wantedDuration.Fits(s))
-                                              .ToList();
+                    foreach (var skillset in preference)
+                    {
+                        var inRange = choice.IsCombo ? parts : parts.Where(p => p.Skillset == skillset).ToList();
 
                         if (inRange.Count == 0)
                             continue;
@@ -1386,47 +1432,29 @@ namespace osu.Game.OsuSR.Screens
         }
 
         /// <summary>
-        /// Picks a part among all the analysed ones that fit (skillsets, star range, tempo): maps not played lately and skillsets played least recently first.
-        /// Null if the analysed maps hold none, so the caller analyses more.
+        /// Picks a part among all the analysed ones that fit (skillsets, star range, tempo): sections not played yet, maps not played lately
+        /// (see <see cref="PlayHistory"/>) and skillsets played least recently first. Null if the analysed maps hold none, so the caller analyses more.
         /// </summary>
         private (WorkingBeatmap Beatmap, MapSegment Segment)? pickFromIndex(
             List<(Guid ID, double Weight, double BPM, string Hash)> pool, SegmentChoice choice, double minStars, double maxStars,
-            IReadOnlyCollection<Guid> recentMaps, Skillset[] recentSkillsets, SegmentDuration wantedDuration)
+            PlayHistory history, Skillset[] recentSkillsets, SegmentDuration wantedDuration)
         {
-            var candidates = new List<(Guid ID, double Weight, MapSegment Segment, bool Recent)>();
-            var adjustments = finder.PurityAdjustments;
+            var candidates = new List<(Guid ID, double Weight, MapSegment Segment)>();
 
             foreach (var (id, weight, _, hash) in pool)
             {
-                // (In a combo, the same part can be found for several of its skillsets: it is a candidate once.)
-                var seen = new HashSet<(double, double)>();
-
-                foreach (var skillset in choice.Skillsets)
-                {
-                    if (!segmentCache.TryGet(hash, skillset, adjustments.GetValueOrDefault(skillset), out var found))
-                        continue;
-
-                    // OSU SR: the player's corrections (excluded sections, other skillsets or bounds) apply to what is played, not to the index.
-                    foreach (var segment in segmentCache.WithOverrides(hash, skillset, found))
-                    {
-                        if (fits(segment, choice, minStars, maxStars) && wantedDuration.Fits(segment) && seen.Add((segment.FirstObjectTime, segment.EndTime)))
-                            candidates.Add((id, weight, segment with { BeatmapID = id }, recentMaps.Contains(id)));
-                    }
-                }
+                foreach (var segment in playableParts(id, hash, choice, minStars, maxStars, wantedDuration))
+                    candidates.Add((id, weight, segment));
             }
 
             if (candidates.Count == 0)
                 return null;
 
-            if (candidates.Any(c => !c.Recent))
-                candidates.RemoveAll(c => c.Recent);
-
-            // With several skillsets, the ones played least recently come first, so parts alternate between them (a combo part has all of them: nothing to alternate).
-            if (!choice.IsCombo)
-            {
-                int oldest = candidates.Min(c => Array.LastIndexOf(recentSkillsets, c.Segment.Skillset));
-                candidates.RemoveAll(c => Array.LastIndexOf(recentSkillsets, c.Segment.Skillset) != oldest);
-            }
+            // With several skillsets, the one played least recently comes first, so parts alternate between them (a combo part has all of them: nothing to alternate).
+            // Its maps played lately are avoided as long as its own pool allows (see PlayHistory.FilterForAlternation).
+            candidates = choice.IsCombo
+                ? history.Filter(candidates, c => c.ID, c => c.Segment)
+                : history.FilterForAlternation(candidates, c => c.ID, c => c.Segment, recentSkillsets);
 
             double roll = Random.Shared.NextDouble() * candidates.Sum(c => c.Weight);
             var picked = candidates[^1];
@@ -1693,7 +1721,7 @@ namespace osu.Game.OsuSR.Screens
         }
 
         /// <summary>The maps in a random order where heavier weights tend to come first, and the recently played ones at the end.</summary>
-        private static IEnumerable<Guid> tryOrder(IReadOnlyList<(Guid ID, double Weight, double BPM, string Hash)> pool, IReadOnlyCollection<Guid> recentMaps)
+        private static IEnumerable<Guid> tryOrder(IReadOnlyList<(Guid ID, double Weight, double BPM, string Hash)> pool, IReadOnlySet<Guid> recentMaps)
         {
             var keyed = pool.Select(p => (p.ID, Key: -Math.Log(1 - Random.Shared.NextDouble()) / Math.Max(p.Weight, 1e-6), Recent: recentMaps.Contains(p.ID)));
             return keyed.OrderBy(k => k.Recent).ThenBy(k => k.Key).Select(k => k.ID);
@@ -1706,6 +1734,9 @@ namespace osu.Game.OsuSR.Screens
             currentBeatmapId = segment.BeatmapID;
             currentBpm = working.BeatmapInfo.BPM;
             startedSkillsets.Add(segment.Skillset);
+
+            if (segment.BeatmapID is Guid played)
+                playHistory.Add(played, segment);
 
             Ruleset.Value = osuRuleset;
             Beatmap.Value = working;
@@ -1894,6 +1925,7 @@ namespace osu.Game.OsuSR.Screens
             Volatile.Write(ref sessionRunning, true);
             results.Clear();
             startedSkillsets.Clear();
+            playHistory.Clear();
             currentBeatmapId = null;
             currentBpm = null;
             lastResultText.Text = string.Empty;
@@ -2039,7 +2071,7 @@ namespace osu.Game.OsuSR.Screens
 
             // Only the feed's thread touches these.
             var played = new List<Skillset>();
-            var recentMaps = new List<Guid>();
+            var history = new PlayHistory();
             double? bpm = null;
             var seriesFinder = finder;
             SeriesFeed? seriesFeed = null;
@@ -2095,14 +2127,14 @@ namespace osu.Game.OsuSR.Screens
             (WorkingBeatmap Beatmap, MapSegment Segment)? find(List<(Guid ID, double Weight, double BPM, string Hash)> candidates, CancellationToken token)
             {
                 double offset = usesOffset ? seriesFeed?.StarOffset ?? 0 : 0;
-                var found = findNextSegment(candidates, choice, Math.Max(0, min + offset), max + offset, matchBpm ? bpm : null, recentMaps, played.ToArray(), wantedDuration, token);
+                var found = findNextSegment(candidates, choice, Math.Max(0, min + offset), max + offset, matchBpm ? bpm : null, history, played.ToArray(), wantedDuration, token);
 
                 // Nothing in the shifted range: try the range as chosen, and then without keeping the tempo, before giving up.
                 if (found == null && offset != 0)
-                    found = findNextSegment(candidates, choice, min, max, matchBpm ? bpm : null, recentMaps, played.ToArray(), wantedDuration, token);
+                    found = findNextSegment(candidates, choice, min, max, matchBpm ? bpm : null, history, played.ToArray(), wantedDuration, token);
 
                 if (found == null && matchBpm && bpm != null)
-                    found = findNextSegment(candidates, choice, Math.Max(0, min + offset), max + offset, null, recentMaps, played.ToArray(), wantedDuration, token);
+                    found = findNextSegment(candidates, choice, Math.Max(0, min + offset), max + offset, null, history, played.ToArray(), wantedDuration, token);
 
                 return found;
             }
@@ -2187,11 +2219,8 @@ namespace osu.Game.OsuSR.Screens
                 var (working, segment) = found.Value;
                 played.Add(segment.Skillset);
 
-                // Not the same map again for a while.
-                recentMaps.Add(segment.BeatmapID!.Value);
-
-                if (recentMaps.Count > recent_maps_to_avoid)
-                    recentMaps.RemoveAt(0);
+                // Not the same section again, nor the same map for a while (the same logic as single parts, see PlayHistory).
+                history.Add(segment.BeatmapID!.Value, segment);
 
                 bpm = working.BeatmapInfo.BPM;
 

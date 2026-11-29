@@ -65,15 +65,18 @@ namespace osu.Game.OsuSR
         }
 
         /// <summary>
-        /// Saves a report for a segment and makes its skillset stricter.
+        /// Saves a report for a segment and makes the skillset it was found for stricter (see <see cref="MapSegment.FoundSkillset"/>:
+        /// a part played for another skillset than the one it was found for was found by that one's detection).
         /// </summary>
         /// <returns>The skillset's new extra purity.</returns>
         public double ReportMisclassified(MapSegment segment, BeatmapInfo beatmap)
         {
+            var skillset = segment.FoundSkillset;
+
             lock (syncRoot)
             {
-                double adjustment = Math.Min(MAXIMUM_ADJUSTMENT, adjustments.GetValueOrDefault(segment.Skillset) + ADJUSTMENT_STEP);
-                adjustments[segment.Skillset] = adjustment;
+                double adjustment = Math.Min(MAXIMUM_ADJUSTMENT, adjustments.GetValueOrDefault(skillset) + ADJUSTMENT_STEP);
+                adjustments[skillset] = adjustment;
                 reportCount++;
 
                 try
@@ -81,13 +84,13 @@ namespace osu.Game.OsuSR
                     var report = new Report
                     {
                         Time = DateTimeOffset.UtcNow,
-                        Skillset = segment.Skillset.ToString(),
+                        Skillset = skillset.ToString(),
                         Beatmap = $"{beatmap.Metadata.Artist} - {beatmap.Metadata.Title} [{beatmap.DifficultyName}]",
                         BeatmapMd5 = beatmap.MD5Hash,
                         StartTime = segment.FirstObjectTime,
                         EndTime = segment.EndTime,
-                        Purity = segment.Purity,
-                        Score = segment.Score,
+                        Purity = SkillsetCombinations.ShareOf(segment, skillset),
+                        Score = segment.Scores.TryGetValue(skillset, out double score) ? score : segment.Score,
                         SegmentStars = segment.StarRating,
                         NewAdjustment = adjustment,
                     };

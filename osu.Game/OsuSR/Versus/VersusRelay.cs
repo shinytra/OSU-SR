@@ -67,7 +67,7 @@ namespace osu.Game.OsuSR.Versus
                 await socket.ConnectAsync(uri, limit.Token).ConfigureAwait(false);
 
                 // The relay says "paired" (text) once both players are in the room.
-                var buffer = new byte[256];
+                byte[] buffer = new byte[256];
 
                 while (true)
                 {
