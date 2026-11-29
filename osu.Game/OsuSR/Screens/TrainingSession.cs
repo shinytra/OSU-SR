@@ -78,6 +78,9 @@ namespace osu.Game.OsuSR.Screens
 
         private const double map_stars_upper_factor = 1.8;
 
+        /// <summary>A star rating no map reaches: the index goes through the whole library, whatever the ratings.</summary>
+        private const double no_star_limit = 100_000;
+
         /// <summary>
         /// Whether each skillset is part of the session. With several, segments alternate between them, or hold all of them (see <see cref="MixMode"/>).
         /// </summary>
@@ -1487,7 +1490,8 @@ namespace osu.Game.OsuSR.Screens
         {
             try
             {
-                var library = loadPool(Array.Empty<Skillset>(), 0, 30, false, includeUnknown);
+                // OSU SR: no upper bound (it used to be 30★ × 1.8, which left out the few joke maps above 54★ for good).
+                var library = loadPool(Array.Empty<Skillset>(), 0, no_star_limit, false, includeUnknown);
 
                 // The pool's star filter is by map, so this uses the map's own rating.
                 var stars = realm.Run(r => library.ToDictionary(p => p.ID, p => r.Find<BeatmapInfo>(p.ID)?.StarRating ?? 0));
