@@ -172,13 +172,13 @@ namespace osu.Game.OsuSR
                 int batches = (toAsk.Count + BATCH_SIZE - 1) / BATCH_SIZE;
                 int done = 0;
 
-                foreach (var batch in toAsk.Chunk(BATCH_SIZE))
+                foreach (int[] batch in toAsk.Chunk(BATCH_SIZE))
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     progress?.Report($"Vérification du statut des maps : requête {done + 1}/{batches}");
 
                     var started = DateTime.UtcNow;
-                    var answer = await getStatusesAsync(token, batch, cancellationToken).ConfigureAwait(false);
+                    Dictionary<int, BeatmapOnlineStatus> answer = await getStatusesAsync(token, batch, cancellationToken).ConfigureAwait(false);
 
                     foreach (int id in batch)
                     {
