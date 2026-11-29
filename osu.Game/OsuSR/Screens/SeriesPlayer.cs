@@ -306,7 +306,7 @@ namespace osu.Game.OsuSR.Screens
         private void updatePartInfo(double time)
         {
             int index = SeriesTimeline.PartAt(slots, time);
-            double offset = GameplayClockContainer.TotalAppliedOffset;
+            double offset = index >= 0 && index < parts.Count ? audioOffsetOf(index) : GameplayClockContainer.TotalAppliedOffset;
 
             if ((index == shownPart && offset == shownOffset) || index < 0 || index >= parts.Count)
                 return;
@@ -446,6 +446,12 @@ namespace osu.Game.OsuSR.Screens
             static int countRecursively(HitObject h) => 1 + h.NestedHitObjects.Sum(countRecursively);
         }
 
+        /// <summary>
+        /// The offset between the objects and the music of a part: the global offsets plus that part's own beatmap offset.
+        /// The gameplay clock only carries the beatmap offset of the first part, so the others are not taken from it.
+        /// </summary>
+        private double audioOffsetOf(int part) => GameplayClockContainer.GlobalAppliedOffset + parts[part].Beatmap.BeatmapInfo.UserSettings.Offset;
+
         private void updateMusic(double time)
         {
             bool paused = GameplayClockContainer.IsPaused.Value;
@@ -473,7 +479,7 @@ namespace osu.Game.OsuSR.Screens
                 if (SeriesTimeline.TrackPositionAt(slots, i, time) is double position)
                 {
                     // The audio offset (settings) shifts the music against the objects, like in a normal play.
-                    position = Math.Max(0, position - GameplayClockContainer.TotalAppliedOffset);
+                    position = Math.Max(0, position - audioOffsetOf(i));
 
                     if ((!track.IsRunning || Math.Abs(track.CurrentTime - position) > max_drift) && Clock.CurrentTime - lastSeek[i] > min_seek_interval)
                     {
