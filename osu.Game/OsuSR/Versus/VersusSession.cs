@@ -9,6 +9,7 @@ using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Sockets;
+using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
 using osu.Framework.Extensions;
@@ -52,6 +53,7 @@ namespace osu.Game.OsuSR.Versus
         private VersusNat? nat;
         private UdpClient? udp;
         private ReliableUdpStream? punching;
+        private volatile bool rendezvousWorked;
         private VersusConnection? connection;
         private IReadOnlyCollection<string> localLibrary = Array.Empty<string>();
         private volatile bool endOfSeries;
@@ -166,11 +168,16 @@ namespace osu.Game.OsuSR.Versus
                 }
                 else
                 {
-                    RoomCode = VersusRoomCode.Encode(endpoint.Address, port, endpoint.Port);
+                    RoomCode = VersusRoomCode.Encode(endpoint.Address, port, endpoint.Port, RandomNumberGenerator.GetBytes(VersusRoomCode.ROOM_SECRET_BYTES));
                     Status = $"Code du salon : {RoomCode} (à envoyer à l'adversaire). "
                              + (opened
                                  ? "Port ouvert automatiquement (UPnP)."
-                                 : "Ce n'est pas une erreur : ton routeur n'ouvre pas les ports tout seul (UPnP désactivé ou absent), c'est fréquent. Envoie ton code à l'adversaire : sa connexion directe va échouer, puis son jeu affichera SON code. Il te l'envoie, tu le colles dans « Code de l'invité » plus bas et tu cliques sur le bouton : les deux jeux se connectent alors à travers les routeurs, sans rien configurer.");
+                                 : "Ton routeur n'ouvre pas les ports tout seul (UPnP absent, ce n'est pas une erreur) : la connexion se fera à travers les routeurs, automatiquement. "
+                                   + "Si elle n'aboutit pas, l'invité verra son propre code : il te l'envoie et tu le colles dans « Code de l'invité » plus bas.");
+
+                    // The guest says where they are, in a room only the two of you know, and both then send packets to each other.
+                    string topic = VersusRendezvous.TopicFor(RoomCode![^8..]);
+                    Task.Run(() => VersusRendezvous.ListenForGuestAsync(topic, onGuestAddress, lifetime.Token));
                 }
 
                 StateChanged?.Invoke();
@@ -212,14 +219,29 @@ namespace osu.Game.OsuSR.Versus
             if (Role != VersusRole.Host || connection != null || udp == null)
                 return;
 
-            if (!VersusRoomCode.TryDecode(code, DEFAULT_PORT, out string host, out _, out int udpPort) || udpPort == 0 || !IPAddress.TryParse(host, out var address))
+            if (!VersusRoomCode.TryDecode(code, DEFAULT_PORT, out string host, out _, out int udpPort, out _) || udpPort == 0 || !IPAddress.TryParse(host, out var address))
             {
                 Status = "Ce n'est pas un code d'invité valide.";
                 StateChanged?.Invoke();
                 return;
             }
 
-            Status = "Traversée de NAT avec le code de l'invité… (jusqu'à 2 minutes)";
+            punchToGuest(address, udpPort);
+        }
+
+        /// <summary>The guest's address came through the rendezvous service.</summary>
+        private void onGuestAddress(string address, int port)
+        {
+            if (Role == VersusRole.Host && connection == null && punching == null && IPAddress.TryParse(address, out var parsed))
+                punchToGuest(parsed, port);
+        }
+
+        private void punchToGuest(IPAddress address, int udpPort)
+        {
+            if (udp == null || punching != null)
+                return;
+
+            Status = "Traversée de NAT avec l'adversaire… (jusqu'à 2 minutes)";
             StateChanged?.Invoke();
 
             punch(udp, new IPEndPoint(address, udpPort), () =>
@@ -250,7 +272,7 @@ namespace osu.Game.OsuSR.Versus
         }
 
         /// <summary>Guest: joins the host with the room code (or a plain address): directly if the host's port is open, and by hole punching if the code allows it.</summary>
-        public void Join(string host, int tcpPort, int udpPort)
+        public void Join(string host, int tcpPort, int udpPort, string? roomSecret = null)
         {
             Role = VersusRole.Guest;
             Status = $"Connexion à {host}…";
@@ -287,7 +309,9 @@ namespace osu.Game.OsuSR.Versus
 
                         if (connection == null && !lifetime.IsCancellationRequested && !udpFailed)
                         {
-                            Status = "Connexion directe impossible, traversée de NAT en cours. " + (RoomCode != null ? $"Envoie ton code à l'hôte : {RoomCode}" : string.Empty);
+                            Status = rendezvousWorked
+                                ? "Connexion directe impossible, traversée de NAT automatique en cours…"
+                                : "Connexion directe impossible, traversée de NAT en cours. " + (RoomCode != null ? $"Envoie ton code à l'hôte : {RoomCode}" : string.Empty);
                             StateChanged?.Invoke();
                         }
 
@@ -309,10 +333,28 @@ namespace osu.Game.OsuSR.Versus
                             throw new InvalidOperationException("public address not found");
 
                         RoomCode = VersusRoomCode.Encode(mine.Address, 0, mine.Port);
+
                         Status = tcpFailed
                             ? $"Connexion directe impossible. Envoie ton code à l'hôte : {RoomCode}. Il doit le coller dans son jeu (traversée de NAT, 2 minutes)."
                             : $"Connexion à {host}… Si ça ne vient pas, envoie ton code à l'hôte : {RoomCode}";
                         StateChanged?.Invoke();
+
+                        // Says to the host where to send packets, through the rendezvous service, while this side already sends its own: nothing to do by hand when that works.
+                        if (roomSecret != null)
+                        {
+                            Task.Run(async () =>
+                            {
+                                bool told = await VersusRendezvous.PublishGuestAddressAsync(VersusRendezvous.TopicFor(roomSecret), mine.Address.ToString(), mine.Port, lifetime.Token).ConfigureAwait(false);
+
+                                rendezvousWorked = told;
+
+                                if (told && connection == null && !lifetime.IsCancellationRequested)
+                                {
+                                    Status = $"Connexion à {host}… (traversée de NAT automatique, jusqu'à 2 minutes). Si ça n'aboutit pas, envoie ton code à l'hôte : {RoomCode}";
+                                    StateChanged?.Invoke();
+                                }
+                            });
+                        }
 
                         punch(socket, new IPEndPoint(address, udpPort), () =>
                         {

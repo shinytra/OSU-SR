@@ -5,6 +5,7 @@ using System;
 using System.Linq;
 using System.Net;
 using System.Net.Sockets;
+using System.Numerics;
 using System.Threading;
 using System.Threading.Tasks;
 using Mono.Nat;
@@ -191,22 +192,31 @@ namespace osu.Game.OsuSR.Versus
 
     /// <summary>
     /// The room code: a short text that holds a public IPv4 address and ports, to copy and paste to the other player.
-    /// It looks like <c>SR-7K2M9QX4PB3ZA</c>. The host's code holds the TCP port (opened with UPnP) and the UDP port (for hole punching);
-    /// the code of a guest, sent back to the host when the direct connection failed, only holds the UDP port.
+    /// It looks like <c>SR-7K2M9QX4PB3ZA</c>. The host's code holds the TCP port (opened with UPnP), the UDP port (for hole punching) and a secret that names
+    /// the room where the games swap addresses (see <see cref="VersusRendezvous"/>). The code of a guest, which can be sent back to the host by hand, only holds the UDP port.
     /// </summary>
     public static class VersusRoomCode
     {
         private const string prefix = "SR";
         private const string alphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
-        private const int length = 13;
 
-        public static string Encode(IPAddress address, int tcpPort, int udpPort)
+        /// <summary>Bytes of the secret in a host's code.</summary>
+        public const int ROOM_SECRET_BYTES = 5;
+
+        private const int plain_bytes = 8;
+        private const int plain_length = 13;
+        private const int with_room_bytes = plain_bytes + ROOM_SECRET_BYTES;
+        private const int with_room_length = 21;
+
+        public static string Encode(IPAddress address, int tcpPort, int udpPort, byte[]? roomSecret = null)
         {
-            byte[] bytes = address.GetAddressBytes()
-                                  .Concat(new[] { (byte)(tcpPort >> 8), (byte)tcpPort, (byte)(udpPort >> 8), (byte)udpPort })
-                                  .ToArray();
+            var bytes = address.GetAddressBytes()
+                               .Concat(new[] { (byte)(tcpPort >> 8), (byte)tcpPort, (byte)(udpPort >> 8), (byte)udpPort })
+                               .Concat(roomSecret ?? Array.Empty<byte>())
+                               .ToArray();
 
-            ulong value = bytes.Aggregate(0UL, (v, b) => v << 8 | b);
+            var value = new BigInteger(bytes, isUnsigned: true, isBigEndian: true);
+            int length = bytes.Length == plain_bytes ? plain_length : with_room_length;
             var chars = new char[length];
 
             for (int i = length - 1; i >= 0; i--)
@@ -220,24 +230,40 @@ namespace osu.Game.OsuSR.Versus
 
         /// <summary>
         /// Reads a room code. Also accepts a plain <c>address</c> or <c>address:port</c> (TCP only, see <paramref name="defaultPort"/>).
-        /// A port that is not in the code is 0.
+        /// A port that is not in the code is 0, and <paramref name="roomSecret"/> is null when the code has none.
         /// </summary>
-        public static bool TryDecode(string text, int defaultPort, out string host, out int tcpPort, out int udpPort)
+        public static bool TryDecode(string text, int defaultPort, out string host, out int tcpPort, out int udpPort, out string? roomSecret)
         {
             host = string.Empty;
             tcpPort = defaultPort;
             udpPort = 0;
+            roomSecret = null;
             text = text.Trim();
 
             string compact = text.Replace("-", string.Empty, StringComparison.Ordinal).Replace(" ", string.Empty, StringComparison.Ordinal).ToUpperInvariant();
 
-            if (compact.StartsWith(prefix, StringComparison.Ordinal) && compact.Length == prefix.Length + length && compact[prefix.Length..].All(c => alphabet.Contains(c)))
+            if (compact.StartsWith(prefix, StringComparison.Ordinal) && (compact.Length == prefix.Length + plain_length || compact.Length == prefix.Length + with_room_length)
+                && compact[prefix.Length..].All(c => alphabet.Contains(c)))
             {
-                ulong value = compact[prefix.Length..].Aggregate(0UL, (v, c) => v << 5 | (uint)alphabet.IndexOf(c));
-                byte[] bytes = Enumerable.Range(0, 8).Select(i => (byte)(value >> (8 * (7 - i)))).ToArray();
+                string body = compact[prefix.Length..];
+                int byteCount = body.Length == plain_length ? plain_bytes : with_room_bytes;
+                var value = body.Aggregate(BigInteger.Zero, (v, c) => (v << 5) | (uint)alphabet.IndexOf(c));
+
+                if (value.GetBitLength() > byteCount * 8)
+                    return false;
+
+                byte[] bytes = new byte[byteCount];
+                var raw = value.ToByteArray(isUnsigned: true, isBigEndian: true);
+                raw.CopyTo(bytes, byteCount - raw.Length);
+
                 host = new IPAddress(bytes[..4]).ToString();
                 tcpPort = bytes[4] << 8 | bytes[5];
                 udpPort = bytes[6] << 8 | bytes[7];
+
+                // The secret is kept as the text it is written with in the room's name.
+                if (byteCount > plain_bytes)
+                    roomSecret = body[^8..];
+
                 return tcpPort > 0 || udpPort > 0;
             }
 
