@@ -235,6 +235,9 @@ namespace osu.Game.OsuSR.Screens
         private Drawable mixModeDropdown = null!;
         private OsuSpriteText statusText = null!;
         private OsuSpriteText indexText = null!;
+        private OsuTextFlowContainer mapCountText = null!;
+        private CancellationTokenSource? mapCountCancellation;
+        private ScheduledDelegate? mapCountSchedule;
         private CancellationTokenSource? indexCancellation;
         private Thread? indexThread;
         private ScheduledDelegate? reindexSchedule;
@@ -416,6 +419,13 @@ namespace osu.Game.OsuSR.Screens
                                                 LabelText = "Étoiles maximum",
                                                 Current = MaximumStars,
                                                 KeyboardStep = 0.1f,
+                                            },
+                                            // OSU SR: how many maps can be played for each skillset (and for the selection) with the current star range.
+                                            mapCountText = new OsuTextFlowContainer(t => t.Font = OsuFont.GetFont(size: 14))
+                                            {
+                                                RelativeSizeAxes = Axes.X,
+                                                AutoSizeAxes = Axes.Y,
+                                                Text = "Maps disponibles : calcul…",
                                             },
                                             startButton = new RoundedButton
                                             {
@@ -707,6 +717,18 @@ namespace osu.Game.OsuSR.Screens
 
             MinimumStars.BindValueChanged(_ => saveSettings());
             MaximumStars.BindValueChanged(_ => saveSettings());
+
+            MinimumStars.BindValueChanged(_ => refreshMapCounts());
+            MaximumStars.BindValueChanged(_ => refreshMapCounts());
+            MinimumDuration.BindValueChanged(_ => refreshMapCounts());
+            MaximumDuration.BindValueChanged(_ => refreshMapCounts());
+            LongStreams.BindValueChanged(_ => refreshMapCounts());
+            MixMode.BindValueChanged(_ => refreshMapCounts());
+            IncludeUnknownStatus.BindValueChanged(_ => refreshMapCounts());
+
+            foreach (var enabled in SkillsetEnabled.Values)
+                enabled.BindValueChanged(_ => refreshMapCounts());
+
             SeriesLength.BindValueChanged(_ => saveSettings());
             MinimumDuration.BindValueChanged(_ => saveSettings());
             MaximumDuration.BindValueChanged(_ => saveSettings());
@@ -743,6 +765,7 @@ namespace osu.Game.OsuSR.Screens
                 enabled.BindValueChanged(_ => updateSkillsets());
             updateSkillsets();
             updateFeedbackSummary();
+            refreshMapCounts();
 
             // Keep the range valid whichever slider is moved.
             MinimumStars.BindValueChanged(v =>
@@ -916,7 +939,77 @@ namespace osu.Game.OsuSR.Screens
             {
                 applyMods();
                 startIndexing();
+                refreshMapCounts();
             }, 1500);
+        }
+
+        /// <summary>
+        /// A moment after the last change, counts on a background thread how many (analysed) maps can be played for each skillset and for the selection,
+        /// with the current star range, duration and mix mode: the same rules a session uses to pick a part (see <see cref="playableParts"/>).
+        /// </summary>
+        private void refreshMapCounts()
+        {
+            mapCountSchedule?.Cancel();
+            mapCountSchedule = Scheduler.AddDelayed(() =>
+            {
+                mapCountCancellation?.Cancel();
+                var cancellation = mapCountCancellation = new CancellationTokenSource();
+                double min = MinimumStars.Value;
+                double max = MaximumStars.Value;
+                var selected = SelectedSkillsets;
+                var mix = MixMode.Value;
+                bool longStreams = LongStreams.Value;
+                bool includeUnknown = IncludeUnknownStatus.Value;
+                var wantedDuration = duration;
+
+                Task.Run(() =>
+                {
+                    try
+                    {
+                        var pool = loadPool(selected, min, max, false, includeUnknown, log: false);
+
+                        (int Maps, int Parts) count(SegmentChoice choice)
+                        {
+                            int maps = 0, parts = 0;
+
+                            foreach (var (id, _, _, hash) in pool)
+                            {
+                                cancellation.Token.ThrowIfCancellationRequested();
+                                int found = playableParts(id, hash, choice, min, max, wantedDuration).Count;
+
+                                if (found > 0)
+                                {
+                                    maps++;
+                                    parts += found;
+                                }
+                            }
+
+                            return (maps, parts);
+                        }
+
+                        var perSkillset = SkillsetEnabled.Keys.Select(s => (Skillset: s, Count: count(new SegmentChoice(new[] { s }, SkillsetMixMode.Alternate, longStreams)))).ToList();
+                        (int Maps, int Parts)? selection = selected.Length >= 2 ? count(new SegmentChoice(selected, mix, longStreams)) : null;
+
+                        string text = $"Maps jouables ({min:N1}-{max:N1}★, déjà analysées) : " + string.Join(" · ", perSkillset.Select(p => $"{p.Skillset.GetDescription()} {p.Count.Maps}"));
+
+                        if (selection is var (maps, parts))
+                            text += $"\nSélection ({string.Join(mix == SkillsetMixMode.Combo ? " + " : " / ", selected.Select(s => s.GetDescription()))}) : {maps} maps, {parts} passages";
+
+                        Schedule(() =>
+                        {
+                            if (!cancellation.IsCancellationRequested)
+                                mapCountText.Text = text;
+                        });
+                    }
+                    catch (OperationCanceledException)
+                    {
+                    }
+                    catch (Exception ex)
+                    {
+                        Logger.Error(ex, "OSU SR: counting the playable maps failed");
+                    }
+                });
+            }, 400);
         }
 
         /// <summary>
@@ -1211,7 +1304,7 @@ namespace osu.Game.OsuSR.Screens
         }
 
         /// <summary>The maps a session may pick from: ranked, approved or loved osu! maps whose star rating can have a segment in range.</summary>
-        private List<(Guid ID, double Weight, double BPM, string Hash)> loadPool(Skillset[] skillsets, double minStars, double maxStars, bool preferTagged, bool includeUnknown)
+        private List<(Guid ID, double Weight, double BPM, string Hash)> loadPool(Skillset[] skillsets, double minStars, double maxStars, bool preferTagged, bool includeUnknown, bool log = true)
         {
             string statuses = $"{nameof(BeatmapInfo.Status)} == $3 OR {nameof(BeatmapInfo.Status)} == $4 OR {nameof(BeatmapInfo.Status)} == $5"
                               + (includeUnknown ? $" OR {nameof(BeatmapInfo.Status)} == $6" : string.Empty);
@@ -1228,7 +1321,8 @@ namespace osu.Game.OsuSR.Screens
                                        .Select(b => (b.ID, Weight: preferTagged ? SkillsetTags.Weight(skillsets, b.Metadata.UserTags.ToList()) : 1, b.BPM, b.MD5Hash))
                                        .ToList());
 
-            Logger.Log($"OSU SR: {pool.Count} candidate maps for {minStars:N1}-{maxStars:N1}★ (unknown status {(includeUnknown ? "included" : "excluded")})");
+            if (log)
+                Logger.Log($"OSU SR: {pool.Count} candidate maps for {minStars:N1}-{maxStars:N1}★ (unknown status {(includeUnknown ? "included" : "excluded")})");
             return pool;
         }
 
@@ -1671,7 +1765,11 @@ namespace osu.Game.OsuSR.Screens
             }
 
             if (!token.IsCancellationRequested && label.StartsWith("étape 2", StringComparison.Ordinal))
-                Schedule(() => indexText.Text = "Bibliothèque indexée");
+                Schedule(() =>
+                {
+                    indexText.Text = "Bibliothèque indexée";
+                    refreshMapCounts();
+                });
 
             return done;
         }
