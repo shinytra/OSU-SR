@@ -170,7 +170,7 @@ namespace osu.Game.OsuSR.Versus
                     Status = $"Code du salon : {RoomCode} (à envoyer à l'adversaire). "
                              + (opened
                                  ? "Port ouvert automatiquement (UPnP)."
-                                 : "Ton routeur n'a pas ouvert le port tout seul (UPnP absent ou refusé) : si l'adversaire n'arrive pas à se connecter, il te donnera son propre code, à coller ici pour tenter la traversée de NAT.");
+                                 : "Ce n'est pas une erreur : ton routeur n'ouvre pas les ports tout seul (UPnP désactivé ou absent), c'est fréquent. Envoie ton code à l'adversaire : sa connexion directe va échouer, puis son jeu affichera SON code. Il te l'envoie, tu le colles dans « Code de l'invité » plus bas et tu cliques sur le bouton : les deux jeux se connectent alors à travers les routeurs, sans rien configurer.");
                 }
 
                 StateChanged?.Invoke();
