@@ -679,7 +679,7 @@ namespace osu.Game.OsuSR.Screens
                 if (wasVersus)
                 {
                     versusLastScore = seriesPlayer.FinalScore;
-                    lastResultText.Text = versusResultText();
+                    lastResultText.Text = versusResultText() ?? string.Empty;
                 }
 
                 return;
@@ -1385,7 +1385,7 @@ namespace osu.Game.OsuSR.Screens
             created.OpponentFinished += () => Schedule(() =>
             {
                 if (!running && versusLastScore != null)
-                    lastResultText.Text = versusResultText();
+                    lastResultText.Text = versusResultText() ?? string.Empty;
             });
 
             versusTransfer = new VersusMapTransfer(created, storage.GetFullPath(Path.Combine("osu-sr", "versus-maps"), true));
