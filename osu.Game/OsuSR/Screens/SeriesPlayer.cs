@@ -42,12 +42,6 @@ namespace osu.Game.OsuSR.Screens
     /// </remarks>
     public partial class SeriesPlayer : Player
     {
-        /// <summary>Maximum difference (ms) between where a part's music is and where it should be, before it is moved.</summary>
-        private const double max_drift = 80;
-
-        /// <summary>Least time (ms) between two corrections of the same track, since a seek takes a moment to show.</summary>
-        private const double min_seek_interval = 300;
-
         /// <summary>How many parts may be on the timeline beyond the one being played.</summary>
         private const int parts_ahead = 2;
 
@@ -70,7 +64,7 @@ namespace osu.Game.OsuSR.Screens
 
         private readonly List<Track> tracks = new List<Track>();
         private readonly List<BindableDouble> tempos = new List<BindableDouble>();
-        private readonly List<double> lastSeek = new List<double>();
+        private readonly List<SeriesMusicSync> syncs = new List<SeriesMusicSync>();
         private readonly List<PartStats> stats = new List<PartStats>();
 
         /// <summary>Hit objects of added parts that are not on the playfield yet: they are put there a few at a time, so no frame is long.</summary>
@@ -142,7 +136,7 @@ namespace osu.Game.OsuSR.Screens
 
             tracks.Add(track);
             tempos.Add(tempo);
-            lastSeek.Add(double.MinValue);
+            syncs.Add(new SeriesMusicSync());
             stats.Add(new PartStats());
         }
 
@@ -466,7 +460,7 @@ namespace osu.Game.OsuSR.Screens
                         track.Stop();
 
                     if (paused)
-                        lastSeek[i] = double.MinValue;
+                        syncs[i].Reset();
 
                     continue;
                 }
@@ -481,11 +475,9 @@ namespace osu.Game.OsuSR.Screens
                     // The audio offset (settings) shifts the music against the objects, like in a normal play.
                     position = Math.Max(0, position - audioOffsetOf(i));
 
-                    if ((!track.IsRunning || Math.Abs(track.CurrentTime - position) > max_drift) && Clock.CurrentTime - lastSeek[i] > min_seek_interval)
-                    {
+                    // OSU SR: corrections back off when they repeat, since seeking a stretched track over and over sounds like stuttering.
+                    if (syncs[i].ShouldSeek(Clock.CurrentTime, track.IsRunning, track.CurrentTime, position, tempos[i].Value != Beatmap.Value.Track.Rate))
                         track.Seek(position);
-                        lastSeek[i] = Clock.CurrentTime;
-                    }
                 }
 
                 if (!track.IsRunning && !track.HasCompleted)
@@ -547,7 +539,7 @@ namespace osu.Game.OsuSR.Screens
 
             tracks.Clear();
             tempos.Clear();
-            lastSeek.Clear();
+            syncs.Clear();
         }
 
         // Results are never shown (ShowResults = false); the training session shows its own summary instead.
