@@ -14,7 +14,7 @@ npx wrangler deploy     # prints https://osu-sr-relay.<your-subdomain>.workers.d
 ```
 
 Then in the game (versus screen) paste `wss://osu-sr-relay.<your-subdomain>.workers.dev` in the "Relais" field, **on both PCs**
-(or put it in `VersusRelay.DEFAULT_URL` so it is the default).
+(it is the default in `VersusRelay.DEFAULT_URL`, so only needed when you deploy your own).
 
 ## Free plan limits
 
