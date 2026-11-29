@@ -196,7 +196,9 @@ namespace osu.Game.OsuSR.Screens
 
         [Resolved]
         private Clipboard clipboard { get; set; } = null!;
-        private OsuSpriteText versusStatusText = null!;
+        private OsuTextFlowContainer versusStatusText = null!;
+        private Drawable versusGuestCodeBox = null!;
+        public readonly Bindable<string> VersusGuestCode = new Bindable<string>(string.Empty);
         private RoundedButton versusHostButton = null!;
         private RoundedButton versusJoinButton = null!;
         private RoundedButton versusDisconnectButton = null!;
@@ -536,12 +538,18 @@ namespace osu.Game.OsuSR.Screens
                                                                 clipboard.SetText(code);
                                                         },
                                                     },
+                                                    versusGuestCodeBox = new SettingsTextBox
+                                                    {
+                                                        LabelText = "Code de l'invité (s'il n'arrive pas à te rejoindre, il t'envoie son code)",
+                                                        Current = VersusGuestCode,
+                                                        Alpha = 0,
+                                                    },
                                                     versusGuestCodeButton = new RoundedButton
                                                     {
                                                         RelativeSizeAxes = Axes.X,
-                                                        Text = "Connecter avec le code de l'invité (collé ci-dessus)",
+                                                        Text = "Connecter avec le code de l'invité",
                                                         Alpha = 0,
-                                                        Action = () => versus?.ConnectWithGuestCode(VersusAddress.Value),
+                                                        Action = () => versus?.ConnectWithGuestCode(VersusGuestCode.Value),
                                                     },
                                                     versusDisconnectButton = new RoundedButton
                                                     {
@@ -563,10 +571,15 @@ namespace osu.Game.OsuSR.Screens
                                                             Colour = colours.Yellow,
                                                         },
                                                     },
-                                                    versusStatusText = new OsuSpriteText
+                                                    // The status can be long (it explains what to do), so it wraps.
+                                                    versusStatusText = new OsuTextFlowContainer(t =>
                                                     {
-                                                        Font = OsuFont.Default.With(size: 14),
-                                                        Colour = colours.Yellow,
+                                                        t.Font = OsuFont.Default.With(size: 14);
+                                                        t.Colour = colours.Yellow;
+                                                    })
+                                                    {
+                                                        RelativeSizeAxes = Axes.X,
+                                                        AutoSizeAxes = Axes.Y,
                                                     },
                                                     section("Options de la partie", "victoire, handicap, draft", colours, collapsible: true),
                                                     new SettingsEnumDropdown<VersusMode>
@@ -1833,7 +1846,7 @@ namespace osu.Game.OsuSR.Screens
             versusHostButton.Enabled.Value = !active && !running;
             versusJoinButton.Enabled.Value = !active && !running;
             versusDisconnectButton.Alpha = active ? 1 : 0;
-            versusGuestCodeButton.Alpha = versus is { Role: VersusRole.Host, IsConnected: false } ? 1 : 0;
+            versusGuestCodeButton.Alpha = versusGuestCodeBox.Alpha = versus is { Role: VersusRole.Host, IsConnected: false } ? 1 : 0;
             versusCopyButton.Alpha = versus?.RoomCode != null && !versus.IsConnected ? 1 : 0;
             refreshStartButton();
             onDraftChanged();

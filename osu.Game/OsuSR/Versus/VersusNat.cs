@@ -64,7 +64,7 @@ namespace osu.Game.OsuSR.Versus
                 NatUtility.StartDiscovery();
 
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-                timeout.CancelAfter(6000);
+                timeout.CancelAfter(10000);
 
                 var first = await Task.WhenAny(found.Task, Task.Delay(Timeout.Infinite, timeout.Token)).ConfigureAwait(false);
 
