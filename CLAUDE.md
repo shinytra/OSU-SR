@@ -30,3 +30,14 @@ Scope for now: **osu!standard only**, using the player's **locally installed bea
 - Build: `dotnet build osu.Desktop`
 - Tests: `dotnet test osu.Game.Tests --filter "FullyQualifiedName~<TestScene>"` (run targeted scenes; the full suite is long).
   Tests that hit osu! web services fail in sandboxes without network access.
+
+## Token economy
+
+- **Targeted tests only**: run the test scenes related to the files you touched
+  (`dotnet test osu.Game.Tests --filter "FullyQualifiedName~<TestScene>"`, or the matching `osu.Game.Rulesets.Osu.Tests` scene).
+  Never run a whole test project or the full suite unless lucas asks; the upstream suite has thousands of tests.
+  After a failure, re-run only the failing tests.
+- **Filter build/test output**: never let raw dotnet output into the context. Use e.g.
+  `dotnet build osu.Desktop --nologo -v q -clp:ErrorsOnly 2>&1 | tail -30` and
+  `dotnet test ... --nologo -v q 2>&1 | grep -E "error|Failed|Passed!|Failed!" | head -40`.
+  Same for logs: `grep`/`tail` for the relevant lines instead of reading whole files.
