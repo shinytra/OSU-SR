@@ -89,6 +89,18 @@ namespace osu.Game.OsuSR
         };
 
         /// <summary>
+        /// Highest share of a part's notes that may be jumps for the part to be played for alt (whatever it was found for): alt is tapping, not aim.
+        /// </summary>
+        /// <remarks>
+        /// OSU SR: one note in five, about one jump per bar of 1/2 around the alt runs. Below the share a label needs (0.25), so an alt part never has a jumps label;
+        /// alt parts with jumps at a third of their notes and more were what players felt as "jumps in alt".
+        /// </remarks>
+        public const double ALT_MAX_JUMP_SHARE = 0.20;
+
+        /// <summary>Whether a part has few enough jumps to be played for alt (see <see cref="ALT_MAX_JUMP_SHARE"/>). Parts made by the player: no jumps label.</summary>
+        public static bool FewEnoughJumpsForAlt(MapSegment segment) => ShareOf(segment, Skillset.Jumps) <= ALT_MAX_JUMP_SHARE;
+
+        /// <summary>
         /// The skillset a skillset is a kind of, or itself: a spaced stream is a stream.
         /// </summary>
         public static Skillset ParentOf(Skillset skillset) => skillset == Skillset.SpacedStreams ? Skillset.Streams : skillset;
@@ -144,6 +156,7 @@ namespace osu.Game.OsuSR
         /// <item>a part found for a reading skillset (<see cref="PROPERTY_SKILLSETS"/>) is played for it when it is picked;</item>
         /// <item>otherwise, for the picked skillset that is its <see cref="Dominant"/> label, with at least its <see cref="MinimumShare"/> of the notes when the part was found
         /// for another skillset. Other, weaker labels are tolerated (a jumps part with some finger control is a jumps part).</item>
+        /// <item>Alt: never a part with more than <see cref="ALT_MAX_JUMP_SHARE"/> of jumps.</item>
         /// <item>Families: a part dominated by spaced streams is a streams part too; a spaced streams part needs the spaced streams label, but may be dominated by streams.</item>
         /// </list>
         /// Mixed parts are for combos only.
@@ -162,6 +175,10 @@ namespace osu.Game.OsuSR
             foreach (var skillset in picked.OrderByDescending(s => s == dominant).ThenByDescending(s => s == segment.Skillset))
             {
                 if (PROPERTY_SKILLSETS.Contains(skillset) || !FamilyOf(skillset).Contains(dominant))
+                    continue;
+
+                // OSU SR: alt with jumps is a jumps part (or a combo), even when alt is its hardest.
+                if (skillset == Skillset.Alt && !FewEnoughJumpsForAlt(segment))
                     continue;
 
                 // A child skillset (spaced streams) needs its own label; the parent (streams) takes whatever of its family dominates.

@@ -22,7 +22,8 @@ namespace osu.Game.Rulesets.Osu.OsuSR
 
         /// <summary>
         /// A 1/2 to 1/1 move of 2+ radii, slower than stream speed (it may land on the first note of a burst): a snap (angle under <see cref="PatternClassifier.FLOW_ANGLE"/>) at any speed,
-        /// or any angle when slow enough to be single-tapped. A flowing move at alt speed is <see cref="Alt"/> instead (never both).
+        /// a move of <see cref="PatternClassifier.ALT_MAX_DISTANCE"/>+ radii at any speed, or any angle when slow enough to be single-tapped.
+        /// A moderate flowing move in an alt run is <see cref="Alt"/> instead (never both).
         /// </summary>
         Jump = 1 << 0,
 
@@ -40,7 +41,7 @@ namespace osu.Game.Rulesets.Osu.OsuSR
 
         /// <summary>
         /// A note coming after a gap of <see cref="PatternClassifier.STREAM_MAX_DELTA"/> to <see cref="PatternClassifier.ALT_MAX_DELTA"/> ms (too fast to single-tap, slower than a stream),
-        /// in a run of at least <see cref="PatternClassifier.ALT_MIN_LENGTH"/> notes without a slower gap. Whatever the snap (1/2, 1/3, slow 1/4).
+        /// in a run of at least <see cref="PatternClassifier.ALT_MIN_LENGTH"/> notes without a slower gap or a jump. Whatever the snap (1/2, 1/3, slow 1/4).
         /// </summary>
         Alt = 1 << 5,
 
@@ -113,6 +114,16 @@ namespace osu.Game.Rulesets.Osu.OsuSR
         /// about 0.6 to 0.75 s of non-stop tapping. Shorter runs can be single-tapped in a burst of effort.
         /// </summary>
         public const int ALT_MIN_LENGTH = 6;
+
+        /// <summary>
+        /// A flowing 1/2 to 1/1 move at alt speed this long (radii) or longer is a jump, not alt: flow aim decides, not the tapping.
+        /// </summary>
+        /// <remarks>
+        /// OSU SR: alt notes of the test maps are 1.3 to 1.5 radii (median), 2.4 to 2.8 at the 90th percentile; with DT, the 1/2 jumps of jump maps
+        /// become alt speed at 3 to 5 radii (median), which players call (fast) jumps. 3 radii keeps flowing alt (a big circle at 2.1 radii, spaced alt)
+        /// and moves the wide flowing jumps to Jumps.
+        /// </remarks>
+        public const double ALT_MAX_DISTANCE = 3;
 
         /// <summary>Jumps are between 1/2 and 1/1 (a bit of tolerance on each side).</summary>
         public const double JUMP_MIN_BEAT_FRACTION = 0.40;
@@ -282,9 +293,10 @@ namespace osu.Game.Rulesets.Osu.OsuSR
             }
 
             // Runs too fast to single-tap: no gap above the alt limit, long enough to need alternating.
+            // OSU SR: a jump at alt speed (see altSpeedJump) breaks the run: jumps aren't alternation, and a run cut by jumps must be long enough without them.
             bool[] inAltRun = new bool[count];
 
-            foreach (var (start, end) in runs(i => active[i] && delta[i] <= ALT_MAX_DELTA))
+            foreach (var (start, end) in runs(i => active[i] && delta[i] <= ALT_MAX_DELTA && !altSpeedJump(i)))
             {
                 if (end - start + 1 < ALT_MIN_LENGTH)
                     continue;
@@ -347,15 +359,14 @@ namespace osu.Game.Rulesets.Osu.OsuSR
                 {
                     double fraction = beatFraction[i];
                     bool jumpRhythm = fraction >= JUMP_MIN_BEAT_FRACTION && fraction <= JUMP_MAX_BEAT_FRACTION;
-                    bool open = angle[i] >= FLOW_ANGLE;
                     bool altSpeed = delta[i] > STREAM_MAX_DELTA && delta[i] <= ALT_MAX_DELTA;
                     bool alt = altSpeed && inAltRun[i] && chain == 0;
 
                     // Without an angle (first moves, after spinners) a move can't be told snap or flow, so it is no jump.
-                    // At alt speed, a snap is a jump (aim decides) and a flowing move is alt (the tapping decides): never both.
+                    // At alt speed, a snap or a very wide move is a jump (aim decides) and a moderate flowing move is alt (the tapping decides): never both.
                     if (delta[i] > STREAM_MAX_DELTA && jumpRhythm && distance[i] >= JUMP_MIN_DISTANCE && angle[i] != null)
                     {
-                        if (alt && open)
+                        if (alt && !altSpeedJump(i))
                             pattern |= NotePattern.Alt;
                         else
                             pattern |= NotePattern.Jump;
@@ -415,6 +426,11 @@ namespace osu.Game.Rulesets.Osu.OsuSR
             return result;
 
             double spacedShare(int from, int to) => (double)Enumerable.Range(from, to - from + 1).Count(k => distance[k] >= JUMP_MIN_DISTANCE) / (to - from + 1);
+
+            // A move at alt speed that aim decides: a snap (under FLOW_ANGLE) of jump spacing, or any move of ALT_MAX_DISTANCE or more, at jump rhythm.
+            bool altSpeedJump(int k) => active[k] && delta[k] > STREAM_MAX_DELTA && delta[k] <= ALT_MAX_DELTA && angle[k] != null
+                                        && beatFraction[k] >= JUMP_MIN_BEAT_FRACTION && beatFraction[k] <= JUMP_MAX_BEAT_FRACTION
+                                        && distance[k] >= JUMP_MIN_DISTANCE && (angle[k] < FLOW_ANGLE || distance[k] >= ALT_MAX_DISTANCE);
 
             // A move that aim decides: jump spacing at jump rhythm (snap or flow, at any speed slower than streams).
             bool wideMove(int k) => active[k] && delta[k] > STREAM_MAX_DELTA && distance[k] >= JUMP_MIN_DISTANCE

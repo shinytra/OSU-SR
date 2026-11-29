@@ -276,6 +276,71 @@ namespace osu.Game.Rulesets.Osu.Tests.OsuSR
         }
 
         [Test]
+        public void TestWideFlowAtAltSpeedIsJumps()
+        {
+            const double beat_230 = 60_000 / 230.0;
+            var objects = new List<HitObject>();
+
+            // Going round a very big circle at 130 ms: flowing, but 4 radii per move, which aim decides (fast 1/2 jumps of a jump map with DT).
+            for (int i = 0; i < 40; i++)
+            {
+                double a = i * Math.PI / 4;
+                objects.Add(circle(i * beat_230 / 2, new Vector2(256 + 200 * (float)Math.Cos(a), 192 + 200 * (float)Math.Sin(a))));
+            }
+
+            var notes = finder.Analyse(createBeatmap(objects, beatLength: beat_230)).Notes;
+
+            Assert.That(notes.Skip(2).All(n => n.AngleDegrees >= PatternClassifier.FLOW_ANGLE && n.DistanceRadii >= PatternClassifier.ALT_MAX_DISTANCE));
+            Assert.That(notes.Count(n => n.Pattern.HasFlag(NotePattern.Jump)), Is.GreaterThan(notes.Count * 0.9));
+            Assert.That(notes.Any(n => n.Pattern.HasFlag(NotePattern.Alt)), Is.False);
+        }
+
+        [Test]
+        public void TestJumpsBreakAltRuns()
+        {
+            // At 130 ms, two close moves then a snap jump away and back, over and over: the close moves are never 6 notes in a row without a jump.
+            const double beat_230 = 60_000 / 230.0;
+            var spots = new[] { new Vector2(100, 100), new Vector2(140, 100), new Vector2(180, 100), new Vector2(420, 320) };
+            var objects = Enumerable.Range(0, 80).Select(i => (HitObject)circle(i * beat_230 / 2, spots[i % 4])).ToList();
+
+            var profile = finder.Analyse(createBeatmap(objects, beatLength: beat_230));
+
+            Assert.That(profile.Notes.Any(n => n.Pattern.HasFlag(NotePattern.Alt)), Is.False);
+            Assert.That(profile.Notes.Count(n => n.Pattern.HasFlag(NotePattern.Jump)), Is.GreaterThan(profile.Notes.Count * 0.4));
+            Assert.That(finder.FindSegments(profile, Skillset.Alt), Is.Empty);
+        }
+
+        [Test]
+        public void TestAltPartsHaveFewJumps()
+        {
+            // Alt runs of 8 notes at 130 ms, each followed by 4 slow wide jumps: alt has enough notes for an alt part, but a third of the part is jumps.
+            const double beat_230 = 60_000 / 230.0;
+            var corners = new[] { new Vector2(60, 60), new Vector2(450, 60), new Vector2(450, 330), new Vector2(60, 330) };
+            var objects = new List<HitObject>();
+            double time = 0;
+
+            for (int group = 0; group < 12; group++)
+            {
+                for (int i = 0; i < 8; i++, time += beat_230 / 2)
+                    objects.Add(circle(time, new Vector2(200 + i % 2 * 40, 192)));
+
+                time += beat_230 / 2;
+
+                for (int i = 0; i < 4; i++, time += beat_230)
+                    objects.Add(circle(time, corners[i]));
+            }
+
+            var beatmap = createBeatmap(objects, beatLength: beat_230);
+            var profile = finder.Analyse(beatmap);
+
+            Assert.That(profile.Notes.Count(n => n.Pattern.HasFlag(NotePattern.Alt)), Is.GreaterThan(profile.Notes.Count * 0.5));
+            Assert.That(finder.FindSegments(profile, Skillset.Alt), Is.Empty);
+
+            // Still a part of jumps with alt, for the combo mode.
+            Assert.That(finder.FindMixedSegments(profile, Skillset.Alt), Is.Not.Empty);
+        }
+
+        [Test]
         public void TestBurstsAndAltNeverOverlap()
         {
             // 1/2 at 230 BPM with a 4-note 1/4 burst every 2 beats: both kinds of notes, but no note is both.
@@ -288,8 +353,9 @@ namespace osu.Game.Rulesets.Osu.Tests.OsuSR
                 for (int i = 0; i < 4; i++, time += beat_230 / 2)
                     objects.Add(circle(time, new Vector2(100 + i * 50, 150)));
 
+                // (Right after the 1/2 notes: a 3-radii move to the burst would be a jump, which breaks the alt run.)
                 for (int i = 0; i < 4; i++, time += beat_230 / 4)
-                    objects.Add(circle(time, new Vector2(300 + i * 20, 250)));
+                    objects.Add(circle(time, new Vector2(300 + i * 20, 150)));
 
                 time += beat_230 / 4;
             }

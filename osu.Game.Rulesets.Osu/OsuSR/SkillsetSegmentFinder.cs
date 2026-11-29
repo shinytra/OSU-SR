@@ -404,8 +404,13 @@ namespace osu.Game.Rulesets.Osu.OsuSR
             var sums = sumsOf(profile);
             var own = sums[skillset];
             double minimumPurity = minimumPurityFor(skillset);
+            var jumps = sums[Skillset.Jumps];
 
-            return search(profile, skillset, own, SegmentLengths, maxSegments, (first, last) => own.Purity(first, last) >= minimumPurity, own.Purity, false, false);
+            // OSU SR: an alt part has few jumps (SkillsetCombinations.ALT_MAX_JUMP_SHARE): a part of alt among jumps is a jumps part, or a combo (mixed parts).
+            bool accepts(int first, int last) => own.Purity(first, last) >= minimumPurity
+                                                 && (skillset != Skillset.Alt || jumps.Purity(first, last) <= SkillsetCombinations.ALT_MAX_JUMP_SHARE);
+
+            return search(profile, skillset, own, SegmentLengths, maxSegments, accepts, own.Purity, false, false);
         }
 
         /// <summary>
@@ -425,7 +430,7 @@ namespace osu.Game.Rulesets.Osu.OsuSR
 
         /// <summary>
         /// Mixed segments for the combo mode, hardest first: windows where the skillset has at least <see cref="SkillsetCombinations.COMBO_MIN_SHARE"/> of the notes
-        /// but not enough for a regular segment, and another skillset (not of its family) has a combo's share too.
+        /// but that aren't a regular segment (not enough of the skillset, or too many jumps for alt), and another skillset (not of its family) has a combo's share too.
         /// Whether they fit a given combo is decided when picking (<see cref="SkillsetCombinations.IsComboMatch"/>), from their shares and stars.
         /// </summary>
         public IReadOnlyList<MapSegment> FindMixedSegments(SkillsetProfile profile, Skillset skillset, int maxSegments = 2)
@@ -439,10 +444,14 @@ namespace osu.Game.Rulesets.Osu.OsuSR
             var family = SkillsetCombinations.FamilyOf(skillset).ToHashSet();
             var partners = sums.Where(p => !family.Contains(p.Key)).Select(p => p.Value).ToArray();
 
+            var jumps = sums[Skillset.Jumps];
+
+            // OSU SR: alt with too many jumps for an alt part is a part for the combo mode too (alt + jumps), however much alt it has.
             bool mixed(int first, int last)
             {
                 double share = own.Purity(first, last);
-                return share >= SkillsetCombinations.COMBO_MIN_SHARE && share < minimumPurity && partners.Any(p => p.Purity(first, last) >= SkillsetCombinations.COMBO_MIN_SHARE);
+                bool regular = share >= minimumPurity && (skillset != Skillset.Alt || jumps.Purity(first, last) <= SkillsetCombinations.ALT_MAX_JUMP_SHARE);
+                return share >= SkillsetCombinations.COMBO_MIN_SHARE && !regular && partners.Any(p => p.Purity(first, last) >= SkillsetCombinations.COMBO_MIN_SHARE);
             }
 
             return search(profile, skillset, own, SegmentLengths, maxSegments, mixed, own.Purity, false, true);
@@ -587,8 +596,14 @@ namespace osu.Game.Rulesets.Osu.OsuSR
             var kept = segment.Mixed ? segment.Labels.Where(l => sums[l].Purity(first, last) >= SignificantShare).ToList() : new List<Skillset>();
 
             // The whole part that is played must still be mostly the skillset, not only its drop: extending stops where it would stop being so.
+            // OSU SR: an alt part doesn't take in jumps (no more than it has, when it already has more than an alt part may).
+            double maximumJumps = segment.Skillset == Skillset.Alt && !segment.Mixed
+                ? Math.Max(SkillsetCombinations.ALT_MAX_JUMP_SHARE, sums[Skillset.Jumps].Purity(first, last))
+                : 1;
+
             bool pureEnough(int from, int to)
                 => own.Purity(from, to) >= minimumPurity
+                   && sums[Skillset.Jumps].Purity(from, to) <= maximumJumps
                    && foreign.All(l => sums[l].Purity(from, to) < SignificantShare)
                    && kept.All(l => sums[l].Purity(from, to) >= SignificantShare);
 
