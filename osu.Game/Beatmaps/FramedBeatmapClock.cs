@@ -171,6 +171,9 @@ namespace osu.Game.Beatmaps
                 IsRewinding = Clock.ElapsedFrameTime < 0;
         }
 
+        // OSU SR: the user offset of the beatmap alone (part of TotalAppliedOffset).
+        public double UserBeatmapOffset => userBeatmapOffsetClock?.Offset ?? 0;
+
         public double TotalAppliedOffset
         {
             get
