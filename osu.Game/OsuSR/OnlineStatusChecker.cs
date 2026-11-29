@@ -141,7 +141,9 @@ namespace osu.Game.OsuSR
         };
 
         /// <summary>Checks every local osu! map that has an online id and puts its status on the local beatmap.</summary>
+        /// <param name="credentials">The user's OAuth application.</param>
         /// <param name="progress">Told in words (French, for the screen) where it is.</param>
+        /// <param name="cancellationToken">Stops the check.</param>
         public async Task<Result> RunAsync(OnlineCredentials credentials, IProgress<string>? progress, CancellationToken cancellationToken)
         {
             var cache = loadCache();
