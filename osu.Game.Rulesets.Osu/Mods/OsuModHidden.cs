@@ -37,17 +37,18 @@ namespace osu.Game.Rulesets.Osu.Mods
             base.ApplyToBeatmap(beatmap);
 
             foreach (var obj in beatmap.HitObjects.OfType<OsuHitObject>())
-                applyFadeInAdjustment(obj);
+                ApplyFadeInAdjustment(obj);
+        }
 
-            static void applyFadeInAdjustment(OsuHitObject osuObject)
-            {
-                // Sliders retain their default TimeFadeIn to match Stable
-                if (osuObject is not Slider)
-                    osuObject.TimeFadeIn = osuObject.TimePreempt * FADE_IN_DURATION_MULTIPLIER;
+        // OSU SR: public so that series parts, whose objects get their defaults again when they are put on the shared timeline, can redo it.
+        public static void ApplyFadeInAdjustment(OsuHitObject osuObject)
+        {
+            // Sliders retain their default TimeFadeIn to match Stable
+            if (osuObject is not Slider)
+                osuObject.TimeFadeIn = osuObject.TimePreempt * FADE_IN_DURATION_MULTIPLIER;
 
-                foreach (var nested in osuObject.NestedHitObjects.OfType<OsuHitObject>())
-                    applyFadeInAdjustment(nested);
-            }
+            foreach (var nested in osuObject.NestedHitObjects.OfType<OsuHitObject>())
+                ApplyFadeInAdjustment(nested);
         }
 
         protected override void ApplyIncreasedVisibilityState(DrawableHitObject hitObject, ArmedState state)
