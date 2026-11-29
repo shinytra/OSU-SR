@@ -47,13 +47,32 @@ namespace osu.Game.OsuSR
         public double Purity { get; init; } = 1;
 
         /// <summary>
-        /// All the skillsets that make up a real part of the segment (at least a quarter of its notes), the one it was picked for included when it is one of them.
+        /// Share (0 to 1) of the segment's notes that match each skillset's patterns (every skillset, as found; empty for a section made or changed by the player).
+        /// The combo mode needs each of its skillsets to have a real share (see <see cref="SkillsetCombinations.IsComboMatch"/>).
+        /// </summary>
+        public IReadOnlyDictionary<Skillset, double> Shares { get; init; } = new Dictionary<Skillset, double>();
+
+        /// <summary>
+        /// A long streams segment (20 to 30 s of streams of 33+ notes): what the "long" option of <see cref="Skillset.Streams"/> plays, and only that option.
+        /// </summary>
+        public bool Long { get; init; }
+
+        /// <summary>
+        /// A segment found for the combo mode: its skillset is a real share of it but not enough for a section of that skillset alone,
+        /// and at least one other skillset has a real share too. Only the combo mode plays these.
+        /// </summary>
+        public bool Mixed { get; init; }
+
+        /// <summary>
+        /// All the skillsets that make up a real part of the segment (at least a quarter of its notes, and hard enough next to the hardest one),
+        /// the one it was picked for included when it is one of them. A spaced streams part is always a streams part too.
         /// A session only plays a segment if all of them are picked. See <see cref="SkillsetCombinations"/>.
         /// </summary>
         public IReadOnlyList<Skillset> Labels { get; init; } = Array.Empty<Skillset>();
 
         /// <summary>
-        /// Weighted star rating (see <see cref="SkillsetWeights"/>) of each label, from the notes that make it up alone, when it was calculated.
+        /// Weighted star rating (see <see cref="SkillsetWeights"/>) of each skillset with a real share of the segment, from the notes that make it up alone, when it was calculated.
+        /// Besides the labels, it has the reading skillsets (low AR, reading) when they have a combo's share, for the combo mode.
         /// A label is only kept if it is hard enough next to the hardest one: 60 % jumps at 8★ and 40 % streams at 6★ is a jumps part.
         /// </summary>
         public IReadOnlyDictionary<Skillset, double>? LabelStars { get; init; }
@@ -63,6 +82,6 @@ namespace osu.Game.OsuSR
 
         public double Duration => EndTime - StartTime;
 
-        public override string ToString() => $"{Skillset} {StartTime:N0}-{EndTime:N0}ms ({ObjectCount} objects, score {Score:N2}, purity {Purity:P0}{(StarRating is double stars ? $", {stars:N2}★" : string.Empty)})";
+        public override string ToString() => $"{Skillset}{(Long ? " (long)" : string.Empty)}{(Mixed ? " (mixed)" : string.Empty)} {StartTime:N0}-{EndTime:N0}ms ({ObjectCount} objects, score {Score:N2}, purity {Purity:P0}{(StarRating is double stars ? $", {stars:N2}★" : string.Empty)})";
     }
 }

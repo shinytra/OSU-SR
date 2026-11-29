@@ -12,21 +12,21 @@ namespace osu.Game.Tests.NonVisual.OsuSR
     public class SkillsetTagsTest
     {
         [TestCase(Skillset.Jumps, "jump aim")]
-        [TestCase(Skillset.FlowAim, "Flow Aim")]
         [TestCase(Skillset.Streams, "streams")]
+        [TestCase(Skillset.Streams, "stamina")]
+        [TestCase(Skillset.Streams, "deathstream")]
+        [TestCase(Skillset.Streams, "spaced streams")]
         [TestCase(Skillset.SpacedStreams, "spaced streams")]
+        [TestCase(Skillset.Bursts, "bursts")]
         [TestCase(Skillset.Alt, "alternating")]
+        [TestCase(Skillset.Alt, "Flow Aim")]
         [TestCase(Skillset.FingerControl, "finger control")]
         [TestCase(Skillset.Tech, "tech")]
         [TestCase(Skillset.Sliders, "slider aim")]
+        [TestCase(Skillset.Sliders, "kicksliders")]
         [TestCase(Skillset.LowAr, "low AR")]
-        [TestCase(Skillset.HighAr, "high ar")]
-        [TestCase(Skillset.Stamina, "stamina")]
         [TestCase(Skillset.Reading, "reading")]
         [TestCase(Skillset.Reading, "overlaps")]
-        [TestCase(Skillset.JumpsStreams, "streams")]
-        [TestCase(Skillset.JumpsStreams, "jump aim")]
-        [TestCase(Skillset.TechSliders, "slider aim")]
         public void TestTagMatchesItsSkillset(Skillset skillset, string tag)
         {
             Assert.That(SkillsetTags.IsTagged(skillset, new[] { tag }));

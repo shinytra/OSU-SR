@@ -23,20 +23,17 @@ namespace osu.Game.OsuSR
         public static IReadOnlyList<string> KeywordsFor(Skillset skillset) => skillset switch
         {
             Skillset.Jumps => new[] { "jump", "snap" },
-            Skillset.FlowAim => new[] { "flow" },
-            Skillset.Streams => new[] { "stream" },
+            // Long streams are trained with the streams skillset (its "long" option).
+            Skillset.Streams => new[] { "stream", "stamina" },
             Skillset.SpacedStreams => new[] { "spaced" },
-            Skillset.Alt => new[] { "alt", "burst" },
+            Skillset.Bursts => new[] { "burst" },
+            // Flowing aim at alt speed is part of alt.
+            Skillset.Alt => new[] { "alt", "flow" },
             Skillset.FingerControl => new[] { "finger control" },
             Skillset.Tech => new[] { "tech" },
-            Skillset.Sliders => new[] { "slider" },
+            Skillset.Sliders => new[] { "slider", "kick", "buzz" },
             Skillset.LowAr => new[] { "low ar" },
-            Skillset.HighAr => new[] { "high ar" },
-            Skillset.Stamina => new[] { "stamina", "deathstream" },
             Skillset.Reading => new[] { "reading", "overlap" },
-            Skillset.JumpsStreams => KeywordsFor(Skillset.Jumps).Concat(KeywordsFor(Skillset.Streams)).ToArray(),
-            Skillset.FlowStreams => KeywordsFor(Skillset.FlowAim).Concat(KeywordsFor(Skillset.Streams)).ToArray(),
-            Skillset.TechSliders => KeywordsFor(Skillset.Tech).Concat(KeywordsFor(Skillset.Sliders)).ToArray(),
             _ => throw new ArgumentOutOfRangeException(nameof(skillset), skillset, null),
         };
 

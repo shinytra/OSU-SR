@@ -8,6 +8,7 @@ using osu.Game.Beatmaps;
 using osu.Game.Rulesets.Difficulty.Preprocessing;
 using osu.Game.Rulesets.Osu.Difficulty.Preprocessing;
 using osu.Game.Rulesets.Osu.Objects;
+using osuTK;
 
 namespace osu.Game.Rulesets.Osu.OsuSR
 {
@@ -19,72 +20,92 @@ namespace osu.Game.Rulesets.Osu.OsuSR
     {
         None = 0,
 
-        /// <summary>A 1/2 or 1/1 move of 2+ radii that turns (snap aim).</summary>
+        /// <summary>
+        /// A 1/2 to 1/1 move of 2+ radii, slower than stream speed (it may land on the first note of a burst): a snap (angle under <see cref="PatternClassifier.FLOW_ANGLE"/>) at any speed,
+        /// or any angle when slow enough to be single-tapped. A flowing move at alt speed is <see cref="Alt"/> instead (never both).
+        /// </summary>
         Jump = 1 << 0,
 
-        /// <summary>A spaced move that keeps going roughly in the same direction (angle ≥ <see cref="PatternClassifier.FLOW_ANGLE"/>).</summary>
-        FlowAim = 1 << 1,
+        /// <summary>Part of a chain of 2 to 8 notes at stream speed (gaps up to <see cref="PatternClassifier.STREAM_MAX_DELTA"/>). Never together with <see cref="Alt"/>.</summary>
+        Burst = 1 << 1,
 
-        /// <summary>Part of a chain of 2 to 8 tightly snapped notes.</summary>
-        Burst = 1 << 2,
+        /// <summary>Part of a chain of 9+ notes at stream speed, spaced ones included.</summary>
+        Stream = 1 << 2,
 
-        /// <summary>Part of a chain of 9+ tightly snapped notes that mostly stay close together (never together with <see cref="SpacedStream"/>).</summary>
-        Stream = 1 << 3,
+        /// <summary>A <see cref="Stream"/> note where the stream is widely spaced (always a stream note too).</summary>
+        SpacedStream = 1 << 3,
 
-        /// <summary>Part of a chain of 9+ tightly snapped notes where at least half the steps are 2+ radii (instead of <see cref="Stream"/>, never both).</summary>
-        SpacedStream = 1 << 4,
+        /// <summary>Part of a stream of <see cref="PatternClassifier.DEATHSTREAM_LENGTH"/>+ notes (the long streams option).</summary>
+        Deathstream = 1 << 4,
 
-        /// <summary>Part of a stream of <see cref="PatternClassifier.DEATHSTREAM_LENGTH"/>+ notes.</summary>
-        Deathstream = 1 << 5,
+        /// <summary>
+        /// A note coming after a gap of <see cref="PatternClassifier.STREAM_MAX_DELTA"/> to <see cref="PatternClassifier.ALT_MAX_DELTA"/> ms (too fast to single-tap, slower than a stream),
+        /// in a run of at least <see cref="PatternClassifier.ALT_MIN_LENGTH"/> notes without a slower gap. Whatever the snap (1/2, 1/3, slow 1/4).
+        /// </summary>
+        Alt = 1 << 5,
 
-        /// <summary>A fast 1/2 that has to be alternated, or a burst note.</summary>
-        Alt = 1 << 6,
+        /// <summary>A note where the rhythm changes, or an odd snap (1/3, 1/6...) outside streams.</summary>
+        FingerControl = 1 << 6,
 
-        /// <summary>A note where the rhythm changes, or an odd snap (1/3, 1/6...) outside long streams.</summary>
-        FingerControl = 1 << 7,
+        /// <summary>
+        /// Structure complexity: a faster note that is further away (spacing going against the rhythm), a slider with a complex shape,
+        /// a moderate slider velocity change, or a slider that ends off the beat grid.
+        /// </summary>
+        Tech = 1 << 7,
 
-        /// <summary>A slider with unusual velocity or repeats, or a rhythm change around a slider.</summary>
-        Tech = 1 << 8,
+        /// <summary>A kickslider, a buzz slider, or a slider with an extreme velocity change.</summary>
+        SpecialSlider = 1 << 8,
 
-        /// <summary>A short slider that has to be followed quickly, or a buzz slider.</summary>
-        FastSlider = 1 << 9,
-
-        /// <summary>Low approach rate with many objects on screen.</summary>
-        LowAr = 1 << 10,
-
-        /// <summary>High approach rate (objects appear late).</summary>
-        HighAr = 1 << 11,
+        /// <summary>Low approach rate with many objects on screen (outside streams, whose notes read themselves).</summary>
+        LowAr = 1 << 9,
 
         /// <summary>
         /// Visible together with objects that sit on or next to it but come a beat or more later (stacks, pile-ups, back-and-forth).
         /// Telling which circle is which is the reading difficulty, whatever the approach rate.
         /// </summary>
-        Overlap = 1 << 12,
+        Overlap = 1 << 10,
     }
 
     /// <summary>
     /// Measurements of a note relative to the previous one.
     /// </summary>
-    /// <param name="BeatFraction">Time since the previous note's start, in beats (0.5 = 1/2, 0.25 = 1/4).</param>
+    /// <param name="BeatFraction">Time since the previous note's start, in beats (0.5 = 1/2, 0.25 = 1/4). Does not depend on the clock rate.</param>
+    /// <param name="DeltaTime">Time since the previous note's start, in ms as played (with the clock rate of DT/HT applied).</param>
     /// <param name="DistanceRadii">Distance from the previous note (from its end for sliders), in circle radii.</param>
     /// <param name="AngleDegrees">Angle at the previous note between the incoming and outgoing moves. 180 = straight line, 0 = back and forth.</param>
-    /// <param name="ChainLength">Number of notes in the tight (≤ 1/3 beat) chain this note belongs to, or 0.</param>
+    /// <param name="ChainLength">Number of notes in the stream-speed chain this note belongs to, or 0.</param>
     /// <param name="VisibleObjects">Objects on screen when this note has to be hit.</param>
     /// <param name="OverlapCount">Visible objects close to this note that come at least a beat after it.</param>
     /// <param name="Pattern">What this note is.</param>
-    public readonly record struct NoteFeatures(double BeatFraction, double DistanceRadii, double? AngleDegrees, int ChainLength, int VisibleObjects, int OverlapCount, NotePattern Pattern);
+    public readonly record struct NoteFeatures(
+        double BeatFraction, double DeltaTime, double DistanceRadii, double? AngleDegrees, int ChainLength, int VisibleObjects, int OverlapCount, NotePattern Pattern);
 
     /// <summary>
-    /// Labels every note of a map with the <see cref="NotePattern"/>s it belongs to, using simple rules on rhythm (in beats), distance (in radii) and angles.
+    /// Labels every note of a map with the <see cref="NotePattern"/>s it belongs to, using simple rules on rhythm (in beats and in ms), distance (in radii) and angles.
     /// </summary>
     /// <remarks>
     /// Thresholds come from community classifiers (mainly AliKhairy/osu-beatmap-classifier's feature spec) and are meant to be tuned by playing.
-    /// Times are measured on the unmodified map: beat fractions don't depend on clock rate.
+    /// Speeds (streams, alt) are in ms as played, so DT and HT change them; rhythms (jumps, finger control, sliders) are in beats, which don't.
     /// </remarks>
     public static class PatternClassifier
     {
-        /// <summary>Notes closer than this (in beats) form a chain (bursts, streams). 0.30 includes 1/4 and 1/3, excludes 1/2.</summary>
-        public const double CHAIN_BEAT_FRACTION = 0.30;
+        /// <summary>
+        /// Gaps up to this (ms, as played) are stream speed: 1/4 at 143 BPM and faster, 1/3 at 190 BPM and faster.
+        /// Below about 140 BPM, 1/4 is played like fast 1/2 (alt), and that is where players stop calling it a stream.
+        /// </summary>
+        public const double STREAM_MAX_DELTA = 105;
+
+        /// <summary>
+        /// Gaps up to this (ms, as played) are too fast to single-tap for most players: 1/2 at 200 BPM. Between this and <see cref="STREAM_MAX_DELTA"/> is alt.
+        /// 125 ms (1/2 at 240 BPM) is only out of reach for single-tapping of the strongest tappers; 170 ms (1/2 at 176 BPM) is single-tapped by most.
+        /// </summary>
+        public const double ALT_MAX_DELTA = 150;
+
+        /// <summary>
+        /// Notes needed in a run without a gap above <see cref="ALT_MAX_DELTA"/> for its alt-speed notes to be <see cref="NotePattern.Alt"/>:
+        /// about 0.6 to 0.75 s of non-stop tapping. Shorter runs can be single-tapped in a burst of effort.
+        /// </summary>
+        public const int ALT_MIN_LENGTH = 6;
 
         /// <summary>Jumps are between 1/2 and 1/1 (a bit of tolerance on each side).</summary>
         public const double JUMP_MIN_BEAT_FRACTION = 0.40;
@@ -94,26 +115,31 @@ namespace osu.Game.Rulesets.Osu.OsuSR
         /// <summary>Minimum distance (radii) of a jump, or of a spaced stream step.</summary>
         public const double JUMP_MIN_DISTANCE = 2;
 
-        /// <summary>Minimum distance (radii) of a flow aim move.</summary>
-        public const double FLOW_MIN_DISTANCE = 1.5;
-
-        /// <summary>Moves at least this open (degrees) are flow, tighter ones are snaps.</summary>
+        /// <summary>Moves at least this open (degrees) flow, tighter ones are snaps. Only decides between <see cref="NotePattern.Jump"/> and <see cref="NotePattern.Alt"/> at alt speed.</summary>
         public const double FLOW_ANGLE = 110;
 
         public const int STREAM_LENGTH = 9;
 
         public const int DEATHSTREAM_LENGTH = 33;
 
-        /// <summary>1/2 notes faster than this (ms) have to be alternated (240 BPM).</summary>
-        public const double ALT_MAX_DELTA = 125;
+        /// <summary>
+        /// A stream becomes spaced where at least this share of its last steps (over <see cref="SPACED_WINDOW"/> steps) are 2+ radii,
+        /// and stops being spaced under <see cref="SPACED_EXIT"/>: a stream whose spacing hovers around half doesn't flip at every note.
+        /// </summary>
+        public const double SPACED_ENTER = 0.6;
 
-        /// <summary>Preempt (ms) at or above which a map is low AR (AR 8.5), and at or below which it is high AR (AR 10).</summary>
+        public const double SPACED_EXIT = 0.4;
+
+        public const int SPACED_WINDOW = 8;
+
+        /// <summary>Preempt (ms, as played) at or above which a note is low AR (AR 8.5).</summary>
         public const double LOW_AR_PREEMPT = 675;
 
-        public const double HIGH_AR_PREEMPT = 450;
-
-        /// <summary>Objects on screen needed for a low AR note to count as a reading challenge.</summary>
-        public const int LOW_AR_MIN_VISIBLE = 4;
+        /// <summary>
+        /// Objects on screen (the note itself included) needed for a low AR note to be a reading challenge: 1/2 at 180 BPM with AR 8 shows 5.
+        /// A low AR on a sparse part is not hard to read.
+        /// </summary>
+        public const int LOW_AR_MIN_VISIBLE = 5;
 
         /// <summary>Visible objects within this many radii of a note, and a beat or more later, overlap it.</summary>
         public const double OVERLAP_DISTANCE = 2.5;
@@ -123,6 +149,27 @@ namespace osu.Game.Rulesets.Osu.OsuSR
 
         /// <summary>Overlapping objects needed for a note to count as <see cref="NotePattern.Overlap"/>.</summary>
         public const int OVERLAP_MIN_COUNT = 2;
+
+        /// <summary>A kickslider lasts at most this (beats): 1/4, with tolerance. It has no repeat and moves at least a radius.</summary>
+        public const double KICKSLIDER_MAX_BEATS = 0.30;
+
+        /// <summary>A buzz slider repeats at least twice, each span lasting at most this (beats): 1/8, with tolerance.</summary>
+        public const double BUZZ_SPAN_MAX_BEATS = 0.13;
+
+        /// <summary>A slider velocity this many times the map's usual one (or the previous slider's), or as many times slower, is extreme.</summary>
+        public const double EXTREME_VELOCITY_RATIO = 2;
+
+        /// <summary>A slider velocity this many times the previous slider's (but not extreme) is a tech velocity change.</summary>
+        public const double TECH_VELOCITY_RATIO = 1.3;
+
+        /// <summary>A slider whose path turns this much in total (degrees) has a complex shape (a plain curve turns 180 or less, an S-curve about 180).</summary>
+        public const double TECH_SLIDER_TURN = 270;
+
+        /// <summary>A note at least this much faster than the previous one (share of the previous gap)...</summary>
+        public const double TECH_FASTER = 0.85;
+
+        /// <summary>...and this many times further away than the previous move (and a jump) goes against the rhythm.</summary>
+        public const double TECH_FURTHER = 1.3;
 
         /// <summary>Notes further apart than this (ms) don't form any pattern together.</summary>
         private const double max_active_delta = 2000;
@@ -151,41 +198,57 @@ namespace osu.Game.Rulesets.Osu.OsuSR
                 var previous = (OsuHitObject)notes[i].LastObject;
                 double beatLength = beatmap.ControlPointInfo.TimingPointAt(bases[i].StartTime).BeatLength;
 
-                delta[i] = bases[i].StartTime - previous.StartTime;
-                beatFraction[i] = beatLength > 0 ? delta[i] / beatLength : double.PositiveInfinity;
+                delta[i] = notes[i].DeltaTime;
+                beatFraction[i] = beatLength > 0 ? (bases[i].StartTime - previous.StartTime) / beatLength : double.PositiveInfinity;
                 distance[i] = notes[i].LazyJumpDistance / OsuDifficultyHitObject.NORMALISED_RADIUS;
                 angle[i] = notes[i].Angle * 180 / Math.PI;
-                active[i] = bases[i] is not Spinner && previous is not Spinner && delta[i] <= max_active_delta;
+                active[i] = bases[i] is not Spinner && previous is not Spinner && notes[i].DeltaTime * notes[i].ClockRate <= max_active_delta;
             }
 
-            // Chains: runs of tight notes. A chain of N notes has N-1 tight transitions; the note before the first tight transition starts the chain.
+            // Stream-speed chains. A chain of N notes has N-1 fast transitions; the note before the first fast transition starts the chain.
             int[] chainLength = new int[count];
-            double[] chainSpacedFraction = new double[count];
+            bool[] spaced = new bool[count];
 
-            for (int i = 0; i < count;)
+            foreach (var (start, end) in runs(i => active[i] && delta[i] <= STREAM_MAX_DELTA))
             {
-                if (!(active[i] && beatFraction[i] <= CHAIN_BEAT_FRACTION))
+                int transitions = end - start;
+
+                // Spaced or not along the chain, from its last steps (the first ones: its first steps), with hysteresis.
+                int firstWindowEnd = start + Math.Min(SPACED_WINDOW, transitions) - 1;
+                bool isSpaced = spacedShare(start, firstWindowEnd) >= 0.5;
+
+                for (int t = start; t < end; t++)
                 {
-                    i++;
-                    continue;
+                    double local = spacedShare(Math.Max(start, t - SPACED_WINDOW + 1), Math.Max(t, firstWindowEnd));
+
+                    if (isSpaced ? local < SPACED_EXIT : local >= SPACED_ENTER)
+                        isSpaced = !isSpaced;
+
+                    spaced[t] = isSpaced;
                 }
 
-                int start = i;
-                while (i < count && active[i] && beatFraction[i] <= CHAIN_BEAT_FRACTION)
-                    i++;
+                // The note before the first fast transition, when it is in the list, belongs to the chain (and is spaced like the first step).
+                if (start > 0)
+                    spaced[start - 1] = spaced[start];
 
-                int transitions = i - start;
-                double spaced = (double)Enumerable.Range(start, transitions).Count(t => distance[t] >= JUMP_MIN_DISTANCE) / transitions;
-
-                // The chain includes the note before its first tight transition, when that note is in the list.
-                for (int j = Math.Max(0, start - 1); j < i; j++)
-                {
+                for (int j = Math.Max(0, start - 1); j < end; j++)
                     chainLength[j] = transitions + 1;
-                    chainSpacedFraction[j] = spaced;
-                }
+            }
+
+            // Runs too fast to single-tap: no gap above the alt limit, long enough to need alternating.
+            bool[] inAltRun = new bool[count];
+
+            foreach (var (start, end) in runs(i => active[i] && delta[i] <= ALT_MAX_DELTA))
+            {
+                if (end - start + 1 < ALT_MIN_LENGTH)
+                    continue;
+
+                for (int j = Math.Max(0, start - 1); j < end; j++)
+                    inAltRun[j] = true;
             }
 
             double medianVelocity = median(bases.OfType<Slider>().Select(s => s.Velocity));
+            double? previousSliderVelocity = null;
 
             int visibleEnd = 0;
 
@@ -220,11 +283,14 @@ namespace osu.Game.Rulesets.Osu.OsuSR
                 if (chain >= 2)
                 {
                     if (chain < STREAM_LENGTH)
-                        pattern |= NotePattern.Burst | NotePattern.Alt;
+                        pattern |= NotePattern.Burst;
                     else
                     {
-                        // Close notes are a stream, wide ones a spaced stream: never both, so each can be played alone.
-                        pattern |= chainSpacedFraction[i] >= 0.5 ? NotePattern.SpacedStream : NotePattern.Stream;
+                        // Every stream note is a stream, the widely spaced ones are spaced streams too (a spaced stream part is a streams part).
+                        pattern |= NotePattern.Stream;
+
+                        if (spaced[i])
+                            pattern |= NotePattern.SpacedStream;
 
                         if (chain >= DEATHSTREAM_LENGTH)
                             pattern |= NotePattern.Deathstream;
@@ -234,20 +300,21 @@ namespace osu.Game.Rulesets.Osu.OsuSR
                 if (active[i])
                 {
                     double fraction = beatFraction[i];
-                    bool tight = fraction <= CHAIN_BEAT_FRACTION;
                     bool jumpRhythm = fraction >= JUMP_MIN_BEAT_FRACTION && fraction <= JUMP_MAX_BEAT_FRACTION;
                     bool open = angle[i] >= FLOW_ANGLE;
+                    bool altSpeed = delta[i] > STREAM_MAX_DELTA && delta[i] <= ALT_MAX_DELTA;
+                    bool alt = altSpeed && inAltRun[i] && chain == 0;
 
-                    // Without an angle (first moves, after spinners) a move can't be told snap or flow, so it is neither.
-                    if (angle[i] != null)
+                    // Without an angle (first moves, after spinners) a move can't be told snap or flow, so it is no jump.
+                    // At alt speed, a snap is a jump (aim decides) and a flowing move is alt (the tapping decides): never both.
+                    if (delta[i] > STREAM_MAX_DELTA && jumpRhythm && distance[i] >= JUMP_MIN_DISTANCE && angle[i] != null)
                     {
-                        if (jumpRhythm && distance[i] >= JUMP_MIN_DISTANCE)
-                            pattern |= open ? NotePattern.FlowAim : NotePattern.Jump;
-                        else if (tight && distance[i] >= FLOW_MIN_DISTANCE && open)
-                            pattern |= NotePattern.FlowAim;
+                        if (alt && open)
+                            pattern |= NotePattern.Alt;
+                        else
+                            pattern |= NotePattern.Jump;
                     }
-
-                    if (jumpRhythm && fraction <= 0.6 && delta[i] <= ALT_MAX_DELTA)
+                    else if (alt)
                         pattern |= NotePattern.Alt;
 
                     bool rhythmChanged = i > 0 && active[i - 1] && Math.Abs(fraction - beatFraction[i - 1]) > 0.15 * Math.Min(fraction, beatFraction[i - 1]);
@@ -256,48 +323,109 @@ namespace osu.Game.Rulesets.Osu.OsuSR
                     if (fraction <= JUMP_MAX_BEAT_FRACTION && (rhythmChanged || oddSnap) && chain < STREAM_LENGTH)
                         pattern |= NotePattern.FingerControl;
 
-                    bool nearSlider = current is Slider || (i > 0 && bases[i - 1] is Slider);
+                    // Spacing against the rhythm: faster than the previous note, and a jump clearly further than the previous move.
+                    bool againstRhythm = i > 0 && active[i - 1] && fraction <= JUMP_MAX_BEAT_FRACTION
+                                         && delta[i] <= delta[i - 1] * TECH_FASTER
+                                         && distance[i] >= JUMP_MIN_DISTANCE && distance[i] >= Math.Max(distance[i - 1], 0.5) * TECH_FURTHER;
 
-                    if (rhythmChanged && nearSlider)
+                    if (againstRhythm && chain < STREAM_LENGTH)
                         pattern |= NotePattern.Tech;
 
-                    if (current.TimePreempt >= LOW_AR_PREEMPT && visible >= LOW_AR_MIN_VISIBLE)
+                    if (notes[i].Preempt >= LOW_AR_PREEMPT && visible >= LOW_AR_MIN_VISIBLE && chain < STREAM_LENGTH)
                         pattern |= NotePattern.LowAr;
-
-                    if (current.TimePreempt <= HIGH_AR_PREEMPT && fraction <= JUMP_MAX_BEAT_FRACTION)
-                        pattern |= NotePattern.HighAr;
                 }
 
                 if (current is Slider slider && beatLength > 0)
                 {
                     double pathRadii = slider.Path.Distance / slider.Radius;
                     double spanBeats = slider.SpanDuration / beatLength;
-                    bool buzz = slider.RepeatCount >= 2 && spanBeats <= 0.10;
-                    bool fastShort = pathRadii >= JUMP_MIN_DISTANCE && spanBeats <= 1.0;
 
-                    if (buzz || fastShort)
-                        pattern |= NotePattern.FastSlider;
+                    bool buzz = slider.RepeatCount >= 2 && spanBeats <= BUZZ_SPAN_MAX_BEATS;
+                    bool kick = slider.RepeatCount == 0 && spanBeats <= KICKSLIDER_MAX_BEATS && pathRadii >= 1;
 
-                    bool unusualVelocity = medianVelocity > 0 && (slider.Velocity < medianVelocity * 0.8 || slider.Velocity > medianVelocity * 1.25);
+                    double velocityChange = previousSliderVelocity is double before && before > 0 && slider.Velocity > 0 ? Math.Max(slider.Velocity / before, before / slider.Velocity) : 1;
+                    double velocityOffMedian = medianVelocity > 0 && slider.Velocity > 0 ? Math.Max(slider.Velocity / medianVelocity, medianVelocity / slider.Velocity) : 1;
+                    bool extremeVelocity = pathRadii >= 1 && (velocityChange >= EXTREME_VELOCITY_RATIO || velocityOffMedian >= EXTREME_VELOCITY_RATIO);
 
-                    if (unusualVelocity || (slider.RepeatCount >= 1 && !buzz))
-                        pattern |= NotePattern.Tech;
+                    if (buzz || kick || extremeVelocity)
+                        pattern |= NotePattern.SpecialSlider;
+
+                    if (!buzz && !extremeVelocity && pathRadii >= 1)
+                    {
+                        bool velocityStep = velocityChange >= TECH_VELOCITY_RATIO;
+                        bool complexShape = pathRadii >= JUMP_MIN_DISTANCE && totalTurn(slider) >= TECH_SLIDER_TURN;
+                        bool offGrid = spanBeats >= 0.25 && !onGrid(spanBeats);
+
+                        if (velocityStep || complexShape || offGrid)
+                            pattern |= NotePattern.Tech;
+                    }
+
+                    previousSliderVelocity = slider.Velocity;
                 }
 
-                result[i] = new NoteFeatures(beatFraction[i], distance[i], angle[i], chain, visible, overlaps, pattern);
+                result[i] = new NoteFeatures(beatFraction[i], delta[i], distance[i], angle[i], chain, visible, overlaps, pattern);
             }
 
             return result;
+
+            double spacedShare(int from, int to) => (double)Enumerable.Range(from, to - from + 1).Count(k => distance[k] >= JUMP_MIN_DISTANCE) / (to - from + 1);
+
+            // Maximal runs of consecutive notes whose transition (from the previous note) matches, as [start, end) of transition indices.
+            IEnumerable<(int Start, int End)> runs(Func<int, bool> matches)
+            {
+                for (int i = 0; i < count;)
+                {
+                    if (!matches(i))
+                    {
+                        i++;
+                        continue;
+                    }
+
+                    int start = i;
+                    while (i < count && matches(i))
+                        i++;
+
+                    yield return (start, i);
+                }
+            }
         }
 
         /// <summary>
         /// Whether a beat fraction is a "triplet" snap (1/3, 2/3, 1/6...) rather than a straight one (1/1, 1/2, 1/4, 3/4, 1/8).
         /// </summary>
-        private static bool isOddSnap(double fraction)
-        {
-            static bool near(double value, int divisor) => Math.Abs(value * divisor - Math.Round(value * divisor)) <= 0.08;
+        private static bool isOddSnap(double fraction) => !near(fraction, 4) && !near(fraction, 8) && (near(fraction, 3) || near(fraction, 6));
 
-            return !near(fraction, 4) && !near(fraction, 8) && (near(fraction, 3) || near(fraction, 6));
+        /// <summary>Whether a duration in beats is on the usual grid (1/4 or 1/3 of a beat).</summary>
+        private static bool onGrid(double beats) => near(beats, 4) || near(beats, 3);
+
+        private static bool near(double value, int divisor) => Math.Abs(value * divisor - Math.Round(value * divisor)) <= 0.08;
+
+        /// <summary>How much a slider's path turns in total (degrees), from points along it.</summary>
+        private static double totalTurn(Slider slider)
+        {
+            const int samples = 24;
+            var points = Enumerable.Range(0, samples + 1).Select(k => slider.Path.PositionAt((double)k / samples)).ToArray();
+            double minimumStep = slider.Path.Distance / samples / 4;
+            double turn = 0;
+            Vector2? previousDirection = null;
+
+            for (int k = 1; k < points.Length; k++)
+            {
+                var step = points[k] - points[k - 1];
+
+                // Points that hardly moved (path ends, sharp corners) have no direction of their own.
+                if (step.Length < minimumStep || step.Length < 1e-3)
+                    continue;
+
+                var direction = step.Normalized();
+
+                if (previousDirection is Vector2 before)
+                    turn += Math.Acos(Math.Clamp(Vector2.Dot(before, direction), -1, 1)) * 180 / Math.PI;
+
+                previousDirection = direction;
+            }
+
+            return turn;
         }
 
         private static double median(IEnumerable<double> values)

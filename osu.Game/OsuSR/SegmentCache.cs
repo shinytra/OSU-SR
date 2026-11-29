@@ -18,7 +18,8 @@ namespace osu.Game.OsuSR
     public class SegmentCache
     {
         /// <summary>Changes whenever the detection changes, which makes everything saved before it obsolete.</summary>
-        public const int VERSION = 5;
+        /// <remarks>6: new skillset list (no flow aim, high AR, stamina or mixed skillsets; bursts apart from alt), long and mixed segments, shares per skillset.</remarks>
+        public const int VERSION = 6;
 
         private const string directory = "osu-sr";
         private const string cache_file = "segment-cache.json";
@@ -34,7 +35,7 @@ namespace osu.Game.OsuSR
         {
             this.signature = signature;
             this.storage = storage.GetStorageForDirectory(directory);
-            state = new State();
+            state = new State { Overrides = new SegmentOverrides(storage) };
             load();
         }
 
@@ -54,9 +55,26 @@ namespace osu.Game.OsuSR
         private class State
         {
             public readonly object SyncRoot = new object();
+
+            /// <summary>Writes to the file one at a time (the index saves from the background while the screen may save as it is left).</summary>
+            public readonly object SaveLock = new object();
             public readonly Dictionary<string, MapSegment[]> Entries = new Dictionary<string, MapSegment[]>();
             public bool Dirty;
+            public SegmentOverrides Overrides = null!;
         }
+
+        /// <summary>The player's corrections of the index (kept apart from what was found, so a new indexing doesn't lose them).</summary>
+        public SegmentOverrides Overrides => state.Overrides;
+
+        /// <summary>
+        /// What a session may play from the segments found for a skillset of a map: the player's corrections applied.
+        /// <see cref="TryGet"/> returns what was found, which is what the index works on and must stay as it is.
+        /// </summary>
+        public IReadOnlyList<MapSegment> WithOverrides(string mapHash, Skillset skillset, IReadOnlyList<MapSegment> found) => state.Overrides.Apply(mapHash, skillset, found);
+
+        /// <summary>The part of the signature that stands for the mods (other mods give other segments).</summary>
+        public static string ModsSignature(IEnumerable<osu.Game.Rulesets.Mods.Mod> mods)
+            => string.Join("+", mods.Select(m => m.Acronym + "(" + string.Join(",", m.SettingDescription.Select(d => $"{d.setting}={d.value}")) + ")").OrderBy(a => a, StringComparer.Ordinal));
 
         public int Count
         {
@@ -99,25 +117,28 @@ namespace osu.Game.OsuSR
         /// <summary>Writes what was added since the last time to disk.</summary>
         public void Save()
         {
-            Dictionary<string, MapSegment[]> snapshot;
-
-            lock (state.SyncRoot)
+            lock (state.SaveLock)
             {
-                if (!state.Dirty)
-                    return;
+                Dictionary<string, MapSegment[]> snapshot;
 
-                snapshot = new Dictionary<string, MapSegment[]>(state.Entries);
-                state.Dirty = false;
-            }
+                lock (state.SyncRoot)
+                {
+                    if (!state.Dirty)
+                        return;
 
-            try
-            {
-                using var stream = storage.CreateFileSafely(cache_file);
-                JsonSerializer.Serialize(stream, snapshot);
-            }
-            catch (Exception ex)
-            {
-                Logger.Log($"OSU SR: could not save the segment cache ({ex.Message})");
+                    snapshot = new Dictionary<string, MapSegment[]>(state.Entries);
+                    state.Dirty = false;
+                }
+
+                try
+                {
+                    using var stream = storage.CreateFileSafely(cache_file);
+                    JsonSerializer.Serialize(stream, snapshot);
+                }
+                catch (Exception ex)
+                {
+                    Logger.Log($"OSU SR: could not save the segment cache ({ex.Message})");
+                }
             }
         }
 
@@ -131,16 +152,26 @@ namespace osu.Game.OsuSR
                     return;
 
                 using var stream = storage.GetStream(cache_file);
-                var loaded = JsonSerializer.Deserialize<Dictionary<string, MapSegment[]>>(stream);
+                using var document = JsonDocument.Parse(stream);
 
-                if (loaded == null)
+                if (document.RootElement.ValueKind != JsonValueKind.Object)
                     return;
 
-                // Entries of older versions are left behind, not carried over.
+                // Entries of older versions are left behind, not carried over (nor even read: they may hold skillsets that no longer exist).
                 string prefix = $"{VERSION}|";
 
-                foreach (var entry in loaded.Where(e => e.Key.StartsWith(prefix, StringComparison.Ordinal)))
-                    state.Entries[entry.Key] = entry.Value;
+                foreach (var entry in document.RootElement.EnumerateObject().Where(e => e.Name.StartsWith(prefix, StringComparison.Ordinal)))
+                {
+                    try
+                    {
+                        if (entry.Value.Deserialize<MapSegment[]>() is { } segments)
+                            state.Entries[entry.Name] = segments;
+                    }
+                    catch (JsonException)
+                    {
+                        // One unreadable entry only means that map is analysed again.
+                    }
+                }
             }
             catch (Exception ex)
             {
