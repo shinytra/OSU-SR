@@ -76,9 +76,15 @@ namespace osu.Game.OsuSR
         /// </summary>
         public IReadOnlyList<MapSegment> WithOverrides(string mapHash, Skillset skillset, IReadOnlyList<MapSegment> found) => state.Overrides.Apply(mapHash, skillset, found);
 
-        /// <summary>The part of the signature that stands for the mods (other mods give other segments).</summary>
+        /// <summary>
+        /// Whether a mod changes what the index finds: the speed (DT, NC, HT, DC) or the map's settings (HR, EZ, DA), which change the rhythm, distances and ratings.
+        /// The others (HD, FL, NF, SD…) give the same segments, so picking them doesn't analyse the library again.
+        /// </summary>
+        public static bool AffectsIndex(osu.Game.Rulesets.Mods.Mod mod) => mod is osu.Game.Rulesets.Mods.IApplicableToRate or osu.Game.Rulesets.Mods.IApplicableToDifficulty;
+
+        /// <summary>The part of the signature that stands for the mods (only those that give other segments, see <see cref="AffectsIndex"/>).</summary>
         public static string ModsSignature(IEnumerable<osu.Game.Rulesets.Mods.Mod> mods)
-            => string.Join("+", mods.Select(m => m.Acronym + "(" + string.Join(",", m.SettingDescription.Select(d => $"{d.setting}={d.value}")) + ")").OrderBy(a => a, StringComparer.Ordinal));
+            => string.Join("+", mods.Where(AffectsIndex).Select(m => m.Acronym + "(" + string.Join(",", m.SettingDescription.Select(d => $"{d.setting}={d.value}")) + ")").OrderBy(a => a, StringComparer.Ordinal));
 
         public int Count
         {

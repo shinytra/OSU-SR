@@ -135,7 +135,7 @@ namespace osu.Game.Rulesets.Osu.OsuSR
         public double CalculateStarRating(IWorkingBeatmap beatmap, MapSegment segment, CancellationToken cancellationToken = default)
         {
             var calculator = new OsuDifficultyCalculator(new OsuRuleset().RulesetInfo, beatmap);
-            return calculator.Calculate(Mods.Append(CreateSegmentMod(segment)), cancellationToken).StarRating;
+            return calculator.Calculate(AnalysisMods.Append(CreateSegmentMod(segment)), cancellationToken).StarRating;
         }
 
         public SkillsetWeights Weights { get; set; } = new SkillsetWeights();
@@ -148,6 +148,12 @@ namespace osu.Game.Rulesets.Osu.OsuSR
         public (double Analysing, double Rating) TimeSpent => ((double)Interlocked.Read(ref AnalyseTicks) / Stopwatch.Frequency, (double)Interlocked.Read(ref RefineTicks) / Stopwatch.Frequency);
 
         public IReadOnlyList<Mod> Mods { get; set; } = Array.Empty<Mod>();
+
+        /// <summary>
+        /// OSU SR: the mods the index is analysed and rated with: only those that change the map itself (see <see cref="SegmentCache.AffectsIndex"/>).
+        /// The others (HD, FL…) are still played with <see cref="Mods"/>, but picking them doesn't analyse the whole library again.
+        /// </summary>
+        public IEnumerable<Mod> AnalysisMods => Mods.Where(SegmentCache.AffectsIndex);
 
         /// <summary>A label counts if its weighted stars are at least this share of the hardest label's (6★ next to 8★ is 0.75: it doesn't count).</summary>
         public const double LABEL_STAR_RATIO = SkillsetCombinations.LABEL_STAR_RATIO;
@@ -188,7 +194,7 @@ namespace osu.Game.Rulesets.Osu.OsuSR
 
             // OSU SR: every rating below would convert the whole map again (slider paths, stacking, mods) just to throw almost all of it away,
             // which is most of the time indexing takes. The map is converted once, by the analysis: the ratings cut their part out of that.
-            var calculator = new OsuDifficultyCalculator(new OsuRuleset().RulesetInfo, profile.Beatmap == null ? beatmap : new ConvertedWorkingBeatmap(beatmap, profile.Beatmap, Mods));
+            var calculator = new OsuDifficultyCalculator(new OsuRuleset().RulesetInfo, profile.Beatmap == null ? beatmap : new ConvertedWorkingBeatmap(beatmap, profile.Beatmap, AnalysisMods));
             var done = new Dictionary<(double, double), MapSegment>();
 
             var result = segments.Select(segment =>
@@ -210,12 +216,12 @@ namespace osu.Game.Rulesets.Osu.OsuSR
                 double stars(HashSet<double>? only)
                 {
                     if (only == null)
-                        return calculator.Calculate(Mods.Append(CreateSegmentMod(segment)), cancellationToken).StarRating;
+                        return calculator.Calculate(AnalysisMods.Append(CreateSegmentMod(segment)), cancellationToken).StarRating;
 
                     var keep = KeepObjectsMod.Create(only, out var registration);
 
                     using (registration)
-                        return calculator.Calculate(Mods.Append(CreateSegmentMod(segment)).Append(keep), cancellationToken).StarRating;
+                        return calculator.Calculate(AnalysisMods.Append(CreateSegmentMod(segment)).Append(keep), cancellationToken).StarRating;
                 }
 
                 if (first < 0 || last < first)
@@ -371,7 +377,7 @@ namespace osu.Game.Rulesets.Osu.OsuSR
         {
             long start = Stopwatch.GetTimestamp();
             var calculator = new ProfilingDifficultyCalculator(beatmap);
-            calculator.Calculate(mods ?? Mods, cancellationToken);
+            calculator.Calculate(mods ?? AnalysisMods, cancellationToken);
             var profile = calculator.CreateProfile();
             Interlocked.Add(ref AnalyseTicks, Stopwatch.GetTimestamp() - start);
             return profile;
