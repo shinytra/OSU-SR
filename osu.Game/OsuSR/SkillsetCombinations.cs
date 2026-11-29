@@ -66,26 +66,33 @@ namespace osu.Game.OsuSR
         public const double COMBO_MIN_SHARE = 0.30;
 
         /// <summary>
-        /// Share of a part's notes that the skillset it is played for must have, in the alternate mode: with less than 40 %, the part is mostly something else,
-        /// even when that skillset is its hardest (a few hard jumps in a part of easy streams). Skillsets whose notes are sprinkled among others by nature need less
-        /// (see <see cref="MinimumShare"/>).
+        /// Share of the notes actually played (the part with its pre-drop and post-drop) that the skillset it is played for keeps: a majority, with a margin.
+        /// The minimum purity of every note skillset is at least this, but finger control and sliders, which are a few notes among others by nature
+        /// (a part of theirs doesn't get less pure when it is extended); the property skillsets (tech, low AR, reading) have their own.
         /// </summary>
-        public const double DOMINANT_MIN_SHARE = 0.40;
+        public const double PLAYED_MIN_SHARE = 0.55;
 
         /// <summary>
         /// The share of a part's notes a skillset needs for a part found for another skillset to be played for it (alternate mode, see <see cref="PlayableAs"/>):
-        /// <see cref="DOMINANT_MIN_SHARE"/>, or less for the skillsets that are a few special notes among regular ones (finger control, tech, sliders),
-        /// which is what the finder asks of their own parts (SkillsetSegmentFinder.DefaultMinimumPurity, checked by a test). For the reading skillsets, their own minimum purity.
+        /// what the finder asks of the skillset's own parts (SkillsetSegmentFinder.DefaultMinimumPurity, checked by a test).
         /// A part found for a skillset was already found with the purity it needs (with the player's adjustments): it is not checked again.
         /// </summary>
+        /// <remarks>
+        /// OSU SR: was 40 % for the note skillsets: a jumps part with 40 % of bursts was played as a bursts part, with fewer bursts than any part found for bursts.
+        /// </remarks>
         public static double MinimumShare(Skillset skillset) => skillset switch
         {
+            Skillset.Jumps => 0.65,
+            Skillset.Streams => 0.7,
+            Skillset.SpacedStreams => 0.55,
+            Skillset.Bursts => 0.6,
+            Skillset.Alt => 0.55,
             Skillset.FingerControl => 0.35,
             Skillset.Tech => 0.25,
             Skillset.Sliders => 0.25,
             Skillset.LowAr => 0.5,
             Skillset.Reading => 0.3,
-            _ => DOMINANT_MIN_SHARE,
+            _ => 1,
         };
 
         /// <summary>

@@ -182,7 +182,7 @@ namespace osu.Game.Tests.NonVisual.OsuSR
                 new Dictionary<Skillset, double> { [Skillset.FingerControl] = 0.37, [Skillset.Jumps] = 0.5 },
                 new Dictionary<Skillset, double> { [Skillset.FingerControl] = 6.4, [Skillset.Jumps] = 6.0 });
 
-            Assert.That(SkillsetCombinations.MinimumShare(Skillset.FingerControl), Is.LessThan(SkillsetCombinations.DOMINANT_MIN_SHARE));
+            Assert.That(SkillsetCombinations.MinimumShare(Skillset.FingerControl), Is.LessThan(SkillsetCombinations.MinimumShare(Skillset.Jumps)));
             Assert.That(SkillsetCombinations.PlayableAs(fingerControl, new[] { Skillset.FingerControl }), Is.EqualTo(Skillset.FingerControl));
         }
 

@@ -943,7 +943,7 @@ namespace osu.Game.Rulesets.Osu.Tests.OsuSR
             };
 
             // (Purity is not what this checks: let any build-up and follow-up through.)
-            var extended = new SkillsetSegmentFinder { MinimumPurity = 0, SignificantShare = 2 }.ExtendSegment(beatmap, hard, 12_000, 5_000);
+            var extended = new SkillsetSegmentFinder { MinimumPurity = 0, ExtensionMaxPurityLoss = 1, PlayedMinimumShare = 0, SignificantShare = 2 }.ExtendSegment(beatmap, hard, 12_000, 5_000);
 
             // The build-up right before the hard part is included, the notes before the break are not.
             Assert.That(extended.FirstObjectTime, Is.EqualTo(20_000).Within(1));
@@ -979,11 +979,73 @@ namespace osu.Game.Rulesets.Osu.Tests.OsuSR
             };
 
             var strict = new SkillsetSegmentFinder { MinimumPurity = 0.8, SignificantShare = 2 }.ExtendSegment(beatmap, hard, 12_000, 5_000);
-            var loose = new SkillsetSegmentFinder { MinimumPurity = 0, SignificantShare = 2 }.ExtendSegment(beatmap, hard, 12_000, 5_000);
+            var loose = new SkillsetSegmentFinder { MinimumPurity = 0, ExtensionMaxPurityLoss = 1, PlayedMinimumShare = 0, SignificantShare = 2 }.ExtendSegment(beatmap, hard, 12_000, 5_000);
 
             Assert.That(strict.Purity, Is.GreaterThanOrEqualTo(0.8));
             Assert.That(strict.ObjectCount, Is.LessThan(loose.ObjectCount));
             Assert.That(strict.ObjectCount, Is.GreaterThanOrEqualTo(40));
+        }
+
+        [Test]
+        public void TestExtendSegmentKeepsMostOfThePurity()
+        {
+            // A pure stream after 12 s of jumps: the build-up may only take the part down by ExtensionMaxPurityLoss, not to the skillset's minimum purity.
+            double hardStart = 20_000 + 72 * beat / 2;
+            var objects = squareJumps(20_000, 72).Concat(stream(hardStart, 40, 55)).Concat(squareJumps(hardStart + 40 * beat / 4, 20)).ToList();
+            var beatmap = createBeatmap(objects);
+
+            var hard = new MapSegment
+            {
+                Skillset = Skillset.Streams,
+                StartTime = hardStart - 2000,
+                FirstObjectTime = hardStart,
+                EndTime = hardStart + 39 * beat / 4,
+                ObjectCount = 40,
+                Scores = new Dictionary<Skillset, double> { [Skillset.Streams] = 1 },
+                // (Jumps may be taken in: they are one of its skillsets.)
+                Labels = new[] { Skillset.Streams, Skillset.Jumps },
+            };
+
+            var extended = finder.ExtendSegment(beatmap, hard, 12_000, 5_000);
+
+            Assert.That(extended.ObjectCount, Is.GreaterThan(40));
+            // Whatever the skillset's minimum purity and the loss allowed, what is played stays mostly the skillset.
+            var majority = new SkillsetSegmentFinder { MinimumPurity = 0, ExtensionMaxPurityLoss = 1 }.ExtendSegment(beatmap, hard, 12_000, 5_000);
+            Assert.That(majority.ObjectCount, Is.GreaterThan(extended.ObjectCount));
+            Assert.That(majority.Purity, Is.GreaterThanOrEqualTo(SkillsetCombinations.PLAYED_MIN_SHARE));
+
+            // (It used to go down to the minimum purity of streams: 0.65.)
+            Assert.That(finder.ExtensionMaxPurityLoss, Is.EqualTo(0.1));
+            Assert.That(extended.Purity, Is.GreaterThanOrEqualTo(0.9));
+        }
+
+        [Test]
+        public void TestSegmentEdgesAreTheSkillsetsNotes()
+        {
+            // 5-note bursts a beat and a half apart, with a lone burst far before them, among 1/2 notes: the part is cut around the bursts.
+            var objects = new List<HitObject>();
+            objects.AddRange(squareJumps(0, 4, beat));
+            objects.AddRange(stream(4 * beat, 3, spacing: 20));
+            objects.AddRange(line(5 * beat, beat / 2, Enumerable.Repeat(40f, 14)));
+
+            for (int i = 0; i < 12; i++)
+                objects.AddRange(stream(13 * beat + i * 2.5 * beat, 5, spacing: 20).Concat(new[] { circle(13 * beat + i * 2.5 * beat + 1.75 * beat, new Vector2(300, 300)) }));
+
+            objects.AddRange(line(13 * beat + 30 * beat, beat / 2, Enumerable.Repeat(40f, 30)));
+
+            var profile = new SkillsetSegmentFinder { SnapToBars = false }.Analyse(createBeatmap(objects));
+            var segments = new SkillsetSegmentFinder { SnapToBars = false }.FindSegments(profile, Skillset.Bursts, 1);
+
+            Assert.That(segments, Is.Not.Empty);
+            var segment = segments[0];
+
+            int first = profile.Objects.ToList().FindIndex(o => o.StartTime >= segment.FirstObjectTime - 0.5);
+            int last = profile.Objects.ToList().FindLastIndex(o => o.GetEndTime() <= segment.EndTime + 0.5);
+
+            Assert.That(profile.Notes[first].Pattern.HasFlag(NotePattern.Burst), segment.ToString());
+            Assert.That(profile.Notes[last].Pattern.HasFlag(NotePattern.Burst), segment.ToString());
+            Assert.That(segment.FirstObjectTime, Is.GreaterThanOrEqualTo(13 * beat - 1), "the lone burst before the 1/2 notes is cut");
+            Assert.That(segment.Purity, Is.EqualTo(segment.Shares[Skillset.Bursts]).Within(1e-3), "the purity is the played part's");
         }
 
         [Test]
@@ -1031,13 +1093,9 @@ namespace osu.Game.Rulesets.Osu.Tests.OsuSR
         public void TestMinimumSharesAreTheFinderPurities()
         {
             // A part found for a skillset always has the share it needs to be played for it.
+            // OSU SR: and a part found for another skillset needs as much of it (it used to need only 40 %, less than the skillset's own parts).
             foreach (var skillset in Enum.GetValues<Skillset>())
-            {
-                double purity = SkillsetSegmentFinder.DefaultMinimumPurity(skillset);
-                double expected = SkillsetCombinations.PROPERTY_SKILLSETS.Contains(skillset) ? purity : Math.Min(SkillsetCombinations.DOMINANT_MIN_SHARE, purity);
-
-                Assert.That(SkillsetCombinations.MinimumShare(skillset), Is.EqualTo(expected), skillset.ToString());
-            }
+                Assert.That(SkillsetCombinations.MinimumShare(skillset), Is.EqualTo(SkillsetSegmentFinder.DefaultMinimumPurity(skillset)), skillset.ToString());
         }
 
         [Test]

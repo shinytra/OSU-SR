@@ -79,14 +79,22 @@ namespace osu.Game.Rulesets.Osu.OsuSR
         /// <summary>
         /// Minimum share of a segment's notes that must match the skillset. Lower for skillsets whose patterns are naturally mixed with others.
         /// </summary>
+        /// <remarks>
+        /// OSU SR: raised for the common note skillsets (jumps 0.6, streams 0.65, bursts 0.45 before), whose parts players found to hold too little of them.
+        /// Among lucas's maps, the maps with a part of them at 6 to 6.5★ only go from 439 to about 410 (jumps), 263 to about 230 (streams), 164 to 136 (bursts).
+        /// Every note skillset but the sprinkled ones (finger control, sliders) needs a majority of the part (<see cref="SkillsetCombinations.PLAYED_MIN_SHARE"/>):
+        /// alt goes from 0.5 to 0.55, spaced streams already were. The other scarce ones (sliders, low AR) and the ones that are a few notes among others by nature
+        /// (finger control, tech, reading) stay: raising them empties them.
+        /// </remarks>
         public static double DefaultMinimumPurity(Skillset skillset) => skillset switch
         {
-            Skillset.Jumps => 0.6,
-            Skillset.Streams => 0.65,
+            Skillset.Jumps => 0.65,
+            Skillset.Streams => 0.7,
             Skillset.SpacedStreams => 0.55,
-            // Bursts come with the notes between them (1/2, 1/1): half of a part in bursts is a burst part.
-            Skillset.Bursts => 0.45,
-            Skillset.Alt => 0.5,
+            // Bursts come with the notes between them (1/2, 1/1): a burst every beat with two notes between is 0.6 to 0.7 of bursts.
+            Skillset.Bursts => 0.6,
+            // OSU SR: was 0.5. A majority of what is played (SkillsetCombinations.PLAYED_MIN_SHARE).
+            Skillset.Alt => 0.55,
             Skillset.FingerControl => 0.35,
             // Tech and sliders are a few special notes among regular ones.
             // OSU SR: tech at a quarter of the notes (as many as a label needs): structure is spread over a part, and a tech part is rated as a whole.
@@ -410,7 +418,7 @@ namespace osu.Game.Rulesets.Osu.OsuSR
             bool accepts(int first, int last) => own.Purity(first, last) >= minimumPurity
                                                  && (skillset != Skillset.Alt || jumps.Purity(first, last) <= SkillsetCombinations.ALT_MAX_JUMP_SHARE);
 
-            return search(profile, skillset, own, SegmentLengths, maxSegments, accepts, own.Purity, false, false);
+            return search(profile, skillset, own, SegmentLengths, maxSegments, accepts, own.Purity, false, false, minimumPurity);
         }
 
         /// <summary>
@@ -425,7 +433,7 @@ namespace osu.Game.Rulesets.Osu.OsuSR
             var own = longSumsOf(profile);
             double minimumPurity = longMinimumPurity;
 
-            return search(profile, Skillset.Streams, own, LongSegmentLengths, maxSegments, (first, last) => own.Purity(first, last) >= minimumPurity, own.Purity, true, false);
+            return search(profile, Skillset.Streams, own, LongSegmentLengths, maxSegments, (first, last) => own.Purity(first, last) >= minimumPurity, own.Purity, true, false, minimumPurity);
         }
 
         /// <summary>
@@ -454,7 +462,7 @@ namespace osu.Game.Rulesets.Osu.OsuSR
                 return share >= SkillsetCombinations.COMBO_MIN_SHARE && !regular && partners.Any(p => p.Purity(first, last) >= SkillsetCombinations.COMBO_MIN_SHARE);
             }
 
-            return search(profile, skillset, own, SegmentLengths, maxSegments, mixed, own.Purity, false, true);
+            return search(profile, skillset, own, SegmentLengths, maxSegments, mixed, own.Purity, false, true, null);
         }
 
         /// <summary>The regular segments of a skillset, then its long ones (streams only), then its mixed ones (see <see cref="MapSegment.Long"/>, <see cref="MapSegment.Mixed"/>).</summary>
@@ -469,8 +477,15 @@ namespace osu.Game.Rulesets.Osu.OsuSR
             return all;
         }
 
+        /// <summary>
+        /// A part's edges are trimmed (see <see cref="trimEdges"/>) down to this share of the shortest candidate length, no shorter:
+        /// 8 s of a 10 s window. Shorter parts are lengthened when played (with their build-up, see <see cref="ExtendSegment"/>).
+        /// </summary>
+        public const double MINIMUM_TRIMMED_SHARE = 0.8;
+
+        // OSU SR: trimFloor is the skillset's minimum purity, to trim edges that are below it (see trimEdges), or null to keep the window's edges (mixed parts).
         private IReadOnlyList<MapSegment> search(SkillsetProfile profile, Skillset skillset, SkillsetSums own, IReadOnlyList<double> lengths, int maxSegments,
-                                                 Func<int, int, bool> accepts, Func<int, int, double> purityOf, bool isLong, bool isMixed)
+                                                 Func<int, int, bool> accepts, Func<int, int, double> purityOf, bool isLong, bool isMixed, double? trimFloor)
         {
             var objects = profile.Objects;
             var sums = sumsOf(profile);
@@ -517,10 +532,16 @@ namespace osu.Game.Rulesets.Osu.OsuSR
             {
                 var scores = sums.ToDictionary(p => p.Key, p => p.Value.Score(first, last, length));
                 scores[skillset] = score;
-                double purity = purityOf(first, last);
+
+                // OSU SR: the window is cut around the skillset's notes (a burst part starts and ends with bursts), then snapped to the bars as far as it stays pure enough.
+                // Its purity is the one of what is played: it used to be the window's, before snapping added notes around it.
+                if (trimFloor is double floor)
+                    (first, last) = trimEdges(own, first, last, floor, lengths.Min() * MINIMUM_TRIMMED_SHARE);
 
                 if (SnapToBars && profile.Beatmap != null)
-                    (first, last) = snapToBars(profile, first, last);
+                    (first, last) = snapToBars(profile, first, last, accepts);
+
+                double purity = purityOf(first, last);
 
                 return new MapSegment
                 {
@@ -565,6 +586,15 @@ namespace osu.Game.Rulesets.Osu.OsuSR
         private double longMinimumPurity
             => MinimumPurity ?? Math.Min(MAXIMUM_PURITY, LONG_MINIMUM_PURITY + PurityAdjustments.GetValueOrDefault(Skillset.Streams));
 
+        /// <summary>
+        /// How much less pure (share of the notes) than the part itself its pre-drop and post-drop may make it, on top of keeping the skillset's minimum purity:
+        /// a build-up is mostly other notes, but what is played must still be mostly the skillset that was asked for.
+        /// </summary>
+        public double ExtensionMaxPurityLoss { get; init; } = 0.1;
+
+        /// <summary>Share of the played notes (with pre-drop and post-drop) that a note skillset keeps, see <see cref="SkillsetCombinations.PLAYED_MIN_SHARE"/>.</summary>
+        public double PlayedMinimumShare { get; init; } = SkillsetCombinations.PLAYED_MIN_SHARE;
+
         /// <summary>A gap between two objects at least this long (ms) is a break: a pre-drop or post-drop doesn't run through it.</summary>
         public const double BREAK_GAP = 3_000;
 
@@ -585,9 +615,14 @@ namespace osu.Game.Rulesets.Osu.OsuSR
             // A mixed segment only needs a combo's share of its skillset (it is below a regular segment's purity by definition).
             // OSU SR: a part played for another skillset than the one it was found for (its dominant one) may be less pure than that skillset's own parts:
             // it must not get less pure than it is.
-            double minimumPurity = segment.Long ? longMinimumPurity
-                : segment.Mixed ? SkillsetCombinations.COMBO_MIN_SHARE
-                : Math.Min(minimumPurityFor(segment.Skillset), own.Purity(first, last));
+            // OSU SR: nor much less pure than it is (ExtensionMaxPurityLoss): 12 s of build-up took a part of bursts at 0.7 down to the 0.45 a bursts part needed.
+            // And what is played stays mostly the skillset (SkillsetCombinations.PLAYED_MIN_SHARE), or doesn't get less pure for the sprinkled ones (finger control, sliders).
+            // The property skillsets (tech, low AR, reading) keep their minimum purity only: their notes are the other skillsets' notes.
+            double current = own.Purity(first, last);
+            double floor = Math.Min(segment.Long ? longMinimumPurity : minimumPurityFor(segment.Skillset), current);
+            double minimumPurity = segment.Mixed ? SkillsetCombinations.COMBO_MIN_SHARE
+                : SkillsetCombinations.PROPERTY_SKILLSETS.Contains(segment.Skillset) ? floor
+                : Math.Max(floor, Math.Max(current - ExtensionMaxPurityLoss, Math.Min(PlayedMinimumShare, current)));
 
             // The skillsets that can't become a real part of the segment: extending must not add a skillset the player may not have picked.
             var foreign = SkillsetCombinations.LABEL_SKILLSETS.Where(l => !segment.Labels.Contains(l) && sums[l].Purity(first, last) < SignificantShare).ToList();
@@ -753,9 +788,69 @@ namespace osu.Game.Rulesets.Osu.OsuSR
         }
 
         /// <summary>
-        /// Moves the first object back to the start of its bar, and the last object forward to the next bar line (included, so the segment ends on a downbeat).
+        /// Cuts the edges of a window that hold little of its skillset: notes that don't match it, then, while that leaves at least <paramref name="minimumLength"/> ms
+        /// and the window's matching notes, edge blocks (a run of matching notes and the non-matching ones after it, towards the inside) whose own share is under
+        /// <paramref name="floor"/>. A lone burst at the edge of a part of bursts, after seconds of jumps, goes; a part as pure all along stays as it is.
         /// </summary>
-        private (int First, int Last) snapToBars(SkillsetProfile profile, int first, int last)
+        private (int First, int Last) trimEdges(SkillsetSums own, int first, int last, double floor, double minimumLength)
+        {
+            var objects = own.Objects;
+            bool changed = true;
+
+            while (changed)
+            {
+                changed = false;
+
+                while (first < last && !own.Matches(first) && longEnough(first + 1, last))
+                {
+                    first++;
+                    changed = true;
+                }
+
+                while (last > first && !own.Matches(last) && longEnough(first, last - 1))
+                {
+                    last--;
+                    changed = true;
+                }
+
+                // The leading block: matching notes, then the non-matching ones up to the next matching note.
+                int blockEnd = first;
+                while (blockEnd < last && own.Matches(blockEnd))
+                    blockEnd++;
+                while (blockEnd < last && !own.Matches(blockEnd))
+                    blockEnd++;
+
+                if (blockEnd < last && own.Purity(first, blockEnd - 1) < floor && keeps(blockEnd, last))
+                {
+                    first = blockEnd;
+                    changed = true;
+                }
+
+                int blockStart = last;
+                while (blockStart > first && own.Matches(blockStart))
+                    blockStart--;
+                while (blockStart > first && !own.Matches(blockStart))
+                    blockStart--;
+
+                if (blockStart > first && own.Purity(blockStart + 1, last) < floor && keeps(first, blockStart))
+                {
+                    last = blockStart;
+                    changed = true;
+                }
+            }
+
+            return (first, last);
+
+            bool longEnough(int from, int to) => objects[to].GetEndTime() - objects[from].StartTime >= minimumLength;
+
+            bool keeps(int from, int to) => longEnough(from, to) && own.Matching(from, to) >= MinimumMatchingObjects;
+        }
+
+        /// <summary>
+        /// Moves the first object back to the start of its bar, and the last object forward to the next bar line (included, so the segment ends on a downbeat),
+        /// one object at a time while the part is still accepted.
+        /// </summary>
+        private (int First, int Last) snapToBars(SkillsetProfile profile, int first, int last, Func<int, int, bool> accepts)
         {
             const double leniency = 5;
             var objects = profile.Objects;
@@ -764,13 +859,13 @@ namespace osu.Game.Rulesets.Osu.OsuSR
             double firstStart = objects[first].StartTime;
             double barStart = Math.Max(barLine(firstStart, false), firstStart - MaximumSnap);
 
-            while (first > 0 && objects[first - 1].StartTime >= barStart - leniency)
+            while (first > 0 && objects[first - 1].StartTime >= barStart - leniency && accepts(first - 1, last))
                 first--;
 
             double lastEnd = objects[last].GetEndTime();
             double barEnd = Math.Min(barLine(lastEnd, true), lastEnd + MaximumSnap);
 
-            while (last + 1 < objects.Count && objects[last + 1].StartTime <= barEnd + leniency)
+            while (last + 1 < objects.Count && objects[last + 1].StartTime <= barEnd + leniency && accepts(first, last + 1))
                 last++;
 
             return (first, last);
@@ -798,6 +893,8 @@ namespace osu.Game.Rulesets.Osu.OsuSR
             private readonly int[] matching;
             private readonly IReadOnlyList<HitObject> objects;
 
+            public IReadOnlyList<HitObject> Objects => objects;
+
             public SkillsetSums(SkillsetProfile profile, NotePattern patterns, IReadOnlyList<double> values)
             {
                 objects = profile.Objects;
@@ -814,6 +911,8 @@ namespace osu.Game.Rulesets.Osu.OsuSR
             }
 
             public int Matching(int first, int last) => matching[last + 1] - matching[first];
+
+            public bool Matches(int index) => matching[index + 1] > matching[index];
 
             public double Purity(int first, int last) => (double)Matching(first, last) / (last - first + 1);
 
