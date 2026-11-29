@@ -370,6 +370,13 @@ namespace osu.Game.OsuSR.Screens
                                                 updateFeedbackSummary();
                                             },
                                         },
+                                        // OSU SR: see every indexed map and correct its sections.
+                                        new RoundedButton
+                                        {
+                                            RelativeSizeAxes = Axes.X,
+                                            Text = "Index des maps (voir et corriger les sections)",
+                                            Action = () => this.Push(new MapIndexScreen(segmentCache, finder, Feedback.PurityAdjustments, IncludeUnknownStatus.Value)),
+                                        },
                                         startButton = new RoundedButton
                                         {
                                             RelativeSizeAxes = Axes.X,
@@ -491,8 +498,7 @@ namespace osu.Game.OsuSR.Screens
             var mods = playedMods;
             finder.Mods = mods;
 
-            string signature = string.Join("+", mods.Select(m => m.Acronym + "(" + string.Join(",", m.SettingDescription.Select(d => $"{d.setting}={d.value}")) + ")").OrderBy(a => a, StringComparer.Ordinal));
-            segmentCache = baseCache.WithSignature(weightsSignature + "|" + signature);
+            segmentCache = baseCache.WithSignature(weightsSignature + "|" + SegmentCache.ModsSignature(mods));
         }
 
         private void updateSkillsets()
@@ -810,7 +816,7 @@ namespace osu.Game.OsuSR.Screens
                     {
                         double adjustment = adjustments.GetValueOrDefault(skillset);
 
-                        if (!segmentCache.TryGet(hash, skillset, adjustment, out var segments) || segments.Count == 0)
+                        if (!segmentCache.TryGet(hash, skillset, adjustment, out var segments))
                             continue;
 
                         // The star rating of a segment is calculated once, then remembered with it.
@@ -819,6 +825,12 @@ namespace osu.Game.OsuSR.Screens
                             segments = finder.RefineSegments(working, segments, cancellationToken);
                             segmentCache.Set(hash, skillset, adjustment, segments);
                         }
+
+                        // OSU SR: the player's corrections apply to what is played, not to the index.
+                        segments = segmentCache.WithOverrides(hash, skillset, segments);
+
+                        if (segments.Count == 0)
+                            continue;
 
                         var inRange = segments.Select(s => s with { BeatmapID = id })
                                               .Where(s => s.StarRating >= minStars && s.StarRating <= maxStars && SkillsetCombinations.IsEligible(s, allowed))
@@ -855,10 +867,11 @@ namespace osu.Game.OsuSR.Screens
             {
                 foreach (var skillset in searched)
                 {
-                    if (!segmentCache.TryGet(hash, skillset, adjustments.GetValueOrDefault(skillset), out var segments))
+                    if (!segmentCache.TryGet(hash, skillset, adjustments.GetValueOrDefault(skillset), out var found))
                         continue;
 
-                    foreach (var segment in segments)
+                    // OSU SR: the player's corrections (excluded sections, other skillsets or bounds) apply to what is played, not to the index.
+                    foreach (var segment in segmentCache.WithOverrides(hash, skillset, found))
                     {
                         if (segment.StarRating is double stars && stars >= minStars && stars <= maxStars && SkillsetCombinations.IsEligible(segment, allowed))
                             candidates.Add((id, weight, segment with { BeatmapID = id }, recentMaps.Contains(id)));
