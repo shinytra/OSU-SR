@@ -649,6 +649,7 @@ namespace osu.Game.Rulesets.Osu.OsuSR
 
             var objects = new List<OsuHitObject>();
             int indexInCombo = 0;
+            bool hidden = Mods.OfType<OsuModHidden>().Any();
 
             // The part's objects are consumed: they were made for this one use.
             foreach (var h in data.Beatmap.HitObjects)
@@ -673,6 +674,11 @@ namespace osu.Game.Rulesets.Osu.OsuSR
 
                 // Each part keeps the difficulty settings (approach rate, circle size, overall difficulty, slider speed...) of its own map.
                 h.ApplyDefaults(state.ControlPoints, data.Beatmap.Difficulty);
+
+                // ApplyDefaults resets what the mods did to the objects when the part was prepared: Hidden's fade in depends on each part's approach rate.
+                if (hidden)
+                    OsuModHidden.ApplyFadeInAdjustment(h);
+
                 objects.Add(h);
             }
 
