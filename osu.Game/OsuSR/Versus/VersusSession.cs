@@ -5,6 +5,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Sockets;
@@ -39,6 +40,7 @@ namespace osu.Game.OsuSR.Versus
         private const int max_library_size = 500_000;
 
         private const int connect_timeout_ms = 8000;
+        private const int punch_timeout_seconds = 120;
 
         private readonly string localName;
         private readonly ConcurrentQueue<VersusPart> incomingParts = new ConcurrentQueue<VersusPart>();
@@ -48,6 +50,8 @@ namespace osu.Game.OsuSR.Versus
 
         private TcpListener? listener;
         private VersusNat? nat;
+        private UdpClient? udp;
+        private ReliableUdpStream? punching;
         private VersusConnection? connection;
         private IReadOnlyCollection<string> localLibrary = Array.Empty<string>();
         private volatile bool endOfSeries;
@@ -116,9 +120,11 @@ namespace osu.Game.OsuSR.Versus
             {
                 listener = new TcpListener(IPAddress.Any, port);
                 listener.Start(1);
+                udp = new UdpClient(new IPEndPoint(IPAddress.Any, 0));
             }
             catch (Exception ex)
             {
+                listener?.Stop();
                 Status = $"Impossible d'ouvrir le port {port} ({ex.Message}).";
                 Role = VersusRole.None;
                 StateChanged?.Invoke();
@@ -128,7 +134,7 @@ namespace osu.Game.OsuSR.Versus
             Status = $"En attente d'un adversaire sur le port {port}… (recherche du code du salon)";
             StateChanged?.Invoke();
 
-            nat = new VersusNat(port);
+            nat = new VersusNat(port, udp);
             var natTask = nat.OpenAsync(lifetime.Token);
 
             natTask.ContinueWith(t =>
@@ -136,17 +142,19 @@ namespace osu.Game.OsuSR.Versus
                 if (lifetime.IsCancellationRequested || connection != null)
                     return;
 
-                var (address, opened) = t.IsCompletedSuccessfully ? t.GetResultSafely() : (null, false);
+                var (endpoint, opened) = t.IsCompletedSuccessfully ? t.GetResultSafely() : (null, false);
 
-                if (address == null)
+                if (endpoint == null)
                 {
                     Status = $"En attente d'un adversaire sur le port {port}. Adresse publique introuvable (pas d'internet ?) : l'adversaire doit te joindre par réseau privé (Tailscale, ZeroTier, réseau local).";
                 }
                 else
                 {
-                    RoomCode = VersusRoomCode.Encode(address, port);
+                    RoomCode = VersusRoomCode.Encode(endpoint.Address, port, endpoint.Port);
                     Status = $"Code du salon : {RoomCode} (à envoyer à l'adversaire). "
-                             + (opened ? "Port ouvert automatiquement (UPnP)." : "Ton routeur n'a pas ouvert le port tout seul (UPnP absent ou refusé) : ouvre le port TCP " + port + " à la main, ou utilise Tailscale / ZeroTier.");
+                             + (opened
+                                 ? "Port ouvert automatiquement (UPnP)."
+                                 : "Ton routeur n'a pas ouvert le port tout seul (UPnP absent ou refusé) : si l'adversaire n'arrive pas à se connecter, il te donnera son propre code, à coller ici pour tenter la traversée de NAT.");
                 }
 
                 StateChanged?.Invoke();
@@ -162,7 +170,7 @@ namespace osu.Game.OsuSR.Versus
                 var tcp = listener!.AcceptTcpClient();
                 listener.Stop();
                 listener = null;
-                attach(tcp);
+                attach(wrap(tcp));
             }
             catch (Exception ex) when (ex is SocketException or ObjectDisposedException or InvalidOperationException)
             {
@@ -174,39 +182,169 @@ namespace osu.Game.OsuSR.Versus
             }
         }
 
-        public void Join(string host, int port)
+        private static Stream wrap(TcpClient tcp)
         {
-            Role = VersusRole.Guest;
-            Status = $"Connexion à {host}:{port}…";
+            tcp.NoDelay = true;
+            return tcp.GetStream();
+        }
+
+        /// <summary>
+        /// Host: the guest could not connect directly and sent their code: tries to connect through both routers by sending packets to each other at the same time.
+        /// </summary>
+        public void ConnectWithGuestCode(string code)
+        {
+            if (Role != VersusRole.Host || connection != null || udp == null)
+                return;
+
+            if (!VersusRoomCode.TryDecode(code, DEFAULT_PORT, out string host, out _, out int udpPort) || udpPort == 0 || !IPAddress.TryParse(host, out var address))
+            {
+                Status = "Ce n'est pas un code d'invité valide.";
+                StateChanged?.Invoke();
+                return;
+            }
+
+            Status = "Traversée de NAT avec le code de l'invité… (jusqu'à 2 minutes)";
             StateChanged?.Invoke();
 
-            Task.Run(async () =>
+            punch(udp, new IPEndPoint(address, udpPort), () =>
             {
-                try
+                if (connection == null)
                 {
-                    var tcp = new TcpClient();
-                    using var timeout = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
-                    timeout.CancelAfter(connect_timeout_ms);
-                    await tcp.ConnectAsync(host, port, timeout.Token).ConfigureAwait(false);
-                    attach(tcp);
-                }
-                catch (Exception ex)
-                {
-                    if (!lifetime.IsCancellationRequested)
-                        Status = $"Connexion impossible ({(ex is OperationCanceledException ? "pas de réponse" : ex.Message)}).";
-
-                    Role = VersusRole.None;
+                    Status = "La traversée de NAT a échoué : un des deux routeurs (ou une connexion 4G / box en CGNAT) ne l'accepte pas. Il faut un réseau privé (Tailscale, ZeroTier) ou ouvrir le port à la main.";
                     StateChanged?.Invoke();
                 }
             });
         }
 
-        private void attach(TcpClient tcp)
+        private void punch(UdpClient socket, IPEndPoint peer, Action onFailed)
         {
-            var created = new VersusConnection(tcp);
+            var stream = new ReliableUdpStream(socket, peer);
+            punching = stream;
+
+            Task.Run(() =>
+            {
+                if (stream.WaitConnected(TimeSpan.FromSeconds(punch_timeout_seconds), lifetime.Token))
+                    attach(stream);
+                else
+                {
+                    stream.Dispose();
+                    onFailed();
+                }
+            });
+        }
+
+        /// <summary>Guest: joins the host with the room code (or a plain address): directly if the host's port is open, and by hole punching if the code allows it.</summary>
+        public void Join(string host, int tcpPort, int udpPort)
+        {
+            Role = VersusRole.Guest;
+            Status = $"Connexion à {host}…";
+            StateChanged?.Invoke();
+
+            bool tcpFailed = tcpPort == 0;
+            bool udpFailed = udpPort == 0;
+
+            void failIfNothingLeft()
+            {
+                if (connection != null || lifetime.IsCancellationRequested || !tcpFailed || !udpFailed)
+                    return;
+
+                Status = "Connexion impossible : le port de l'hôte est fermé et la traversée de NAT n'a pas marché (CGNAT, 4G, NAT strict). Il faut un réseau privé (Tailscale, ZeroTier) ou que l'hôte ouvre son port.";
+                Role = VersusRole.None;
+                StateChanged?.Invoke();
+            }
+
+            if (tcpPort > 0)
+            {
+                Task.Run(async () =>
+                {
+                    try
+                    {
+                        var tcp = new TcpClient();
+                        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+                        timeout.CancelAfter(connect_timeout_ms);
+                        await tcp.ConnectAsync(host, tcpPort, timeout.Token).ConfigureAwait(false);
+                        attach(wrap(tcp));
+                    }
+                    catch (Exception)
+                    {
+                        tcpFailed = true;
+
+                        if (connection == null && !lifetime.IsCancellationRequested && !udpFailed)
+                        {
+                            Status = "Connexion directe impossible, traversée de NAT en cours. " + (RoomCode != null ? $"Envoie ton code à l'hôte : {RoomCode}" : string.Empty);
+                            StateChanged?.Invoke();
+                        }
+
+                        failIfNothingLeft();
+                    }
+                });
+            }
+
+            if (udpPort > 0 && IPAddress.TryParse(host, out var address))
+            {
+                Task.Run(() =>
+                {
+                    try
+                    {
+                        var socket = udp = new UdpClient(new IPEndPoint(IPAddress.Any, 0));
+                        var mine = VersusNat.FindPublicEndpoint(socket, lifetime.Token);
+
+                        if (mine == null)
+                            throw new InvalidOperationException("public address not found");
+
+                        RoomCode = VersusRoomCode.Encode(mine.Address, 0, mine.Port);
+                        Status = tcpFailed
+                            ? $"Connexion directe impossible. Envoie ton code à l'hôte : {RoomCode}. Il doit le coller dans son jeu (traversée de NAT, 2 minutes)."
+                            : $"Connexion à {host}… Si ça ne vient pas, envoie ton code à l'hôte : {RoomCode}";
+                        StateChanged?.Invoke();
+
+                        punch(socket, new IPEndPoint(address, udpPort), () =>
+                        {
+                            udpFailed = true;
+                            failIfNothingLeft();
+                        });
+                    }
+                    catch (Exception)
+                    {
+                        udpFailed = true;
+                        failIfNothingLeft();
+                    }
+                });
+            }
+            else
+                udpFailed = true;
+        }
+
+        private void attach(Stream stream)
+        {
+            VersusConnection created;
+
+            lock (stateLock)
+            {
+                if (connection != null || lifetime.IsCancellationRequested)
+                {
+                    stream.Dispose();
+                    return;
+                }
+
+                created = new VersusConnection(stream);
+                connection = created;
+            }
+
+            // Whichever way connected first wins: the others are given up.
+            try
+            {
+                listener?.Stop();
+
+                if (!ReferenceEquals(punching, stream))
+                    punching?.Dispose();
+            }
+            catch
+            {
+            }
+
             created.Received += onReceived;
             created.Closed += onClosed;
-            connection = created;
             created.Start();
 
             Status = "Connecté, présentation…";
@@ -450,6 +588,8 @@ namespace osu.Game.OsuSR.Versus
         {
             lifetime.Cancel();
             nat?.Dispose();
+            punching?.Dispose();
+            udp?.Close();
 
             try
             {
