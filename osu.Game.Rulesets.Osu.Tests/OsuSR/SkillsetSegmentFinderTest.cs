@@ -95,6 +95,19 @@ namespace osu.Game.Rulesets.Osu.Tests.OsuSR
         }
 
         [Test]
+        public void TestRatingFromTheConvertedMapIsTheSameAsConvertingAgain()
+        {
+            // Indexing rates every part from one conversion of the map: the numbers must be the ones the regular conversion gives.
+            var beatmap = GetBeatmap("801165");
+            var refined = finder.FindRefinedSegments(beatmap, Enum.GetValues<Skillset>(), 3).Values.SelectMany(v => v).Where(s => s.LabelStars.Count <= 1).ToList();
+
+            Assert.That(refined, Is.Not.Empty);
+
+            foreach (var segment in refined)
+                Assert.That(segment.StarRating, Is.EqualTo(finder.CalculateStarRating(beatmap, segment)).Within(1e-9), segment.ToString());
+        }
+
+        [Test]
         public void TestSegmentStarRatingIsOfThePlayedPartOnly()
         {
             var beatmap = GetBeatmap("801165");

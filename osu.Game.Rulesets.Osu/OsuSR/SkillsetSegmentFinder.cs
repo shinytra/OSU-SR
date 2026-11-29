@@ -6,6 +6,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using osu.Framework.Bindables;
 using osu.Framework.Localisation;
@@ -184,8 +185,11 @@ namespace osu.Game.Rulesets.Osu.OsuSR
         {
             long refineStart = Stopwatch.GetTimestamp();
             var objects = profile.Objects;
-            var sums = SkillsetCombinations.LABEL_SKILLSETS.ToDictionary(l => l, l => new SkillsetSums(profile, l));
-            var calculator = new OsuDifficultyCalculator(new OsuRuleset().RulesetInfo, beatmap);
+            var sums = sumsOf(profile);
+
+            // OSU SR: every rating below would convert the whole map again (slider paths, stacking, mods) just to throw almost all of it away,
+            // which is most of the time indexing takes. The map is converted once, by the analysis: the ratings cut their part out of that.
+            var calculator = new OsuDifficultyCalculator(new OsuRuleset().RulesetInfo, profile.Beatmap == null ? beatmap : new ConvertedWorkingBeatmap(beatmap, profile.Beatmap, Mods));
             var done = new Dictionary<(double, double), MapSegment>();
 
             var result = segments.Select(segment =>
@@ -367,7 +371,7 @@ namespace osu.Game.Rulesets.Osu.OsuSR
             if (objects.Count == 0 || maxSegments <= 0)
                 return Array.Empty<MapSegment>();
 
-            var sums = Enum.GetValues<Skillset>().ToDictionary(s => s, s => new SkillsetSums(profile, s));
+            var sums = sumsOf(profile);
             var own = sums[skillset];
             var components = ComponentsOf(skillset);
             var partA = components is { } pair ? sums[pair.First] : null;
@@ -441,6 +445,13 @@ namespace osu.Game.Rulesets.Osu.OsuSR
             }
         }
 
+        // OSU SR: the prefix sums of a map only depend on its profile, not on the skillset asked for: they are made once per map
+        // (finding the parts of every skillset used to make them again, for every skillset, each time).
+        private static readonly ConditionalWeakTable<SkillsetProfile, Dictionary<Skillset, SkillsetSums>> sums_cache = new ConditionalWeakTable<SkillsetProfile, Dictionary<Skillset, SkillsetSums>>();
+
+        private static Dictionary<Skillset, SkillsetSums> sumsOf(SkillsetProfile profile)
+            => sums_cache.GetValue(profile, p => Enum.GetValues<Skillset>().ToDictionary(s => s, s => new SkillsetSums(p, s)));
+
         private IReadOnlyList<Skillset> labelsOf(IReadOnlyDictionary<Skillset, SkillsetSums> sums, int first, int last)
             => SkillsetCombinations.LABEL_SKILLSETS.Where(s => sums[s].Purity(first, last) >= SignificantShare).ToArray();
 
@@ -461,14 +472,14 @@ namespace osu.Game.Rulesets.Osu.OsuSR
             if (first < 0 || last < first)
                 return segment;
 
-            var own = new SkillsetSums(profile, segment.Skillset);
+            var sums = sumsOf(profile);
+            var own = sums[segment.Skillset];
             var components = ComponentsOf(segment.Skillset);
-            var partA = components is { } pair ? new SkillsetSums(profile, pair.First) : null;
-            var partB = components is { } other ? new SkillsetSums(profile, other.Second) : null;
+            var partA = components is { } pair ? sums[pair.First] : null;
+            var partB = components is { } other ? sums[other.Second] : null;
             double minimumPurity = minimumPurityFor(segment.Skillset);
 
             // The skillsets that can't become a real part of the segment: extending must not add a skillset the player may not have picked.
-            var sums = SkillsetCombinations.LABEL_SKILLSETS.ToDictionary(l => l, l => new SkillsetSums(profile, l));
             var foreign = SkillsetCombinations.LABEL_SKILLSETS.Where(l => !segment.Labels.Contains(l) && sums[l].Purity(first, last) < SignificantShare).ToList();
 
             // The whole part that is played must still be mostly the skillset, not only its drop: extending stops where it would stop being so.

@@ -1041,14 +1041,20 @@ namespace osu.Game.OsuSR.Screens
                     if (count % 20 == 0)
                         Schedule(() => indexText.Text = $"Indexation de la bibliothèque, {label} : {count}/{maps.Count} maps (une seule fois, tu peux jouer pendant ce temps)");
 
+                    // OSU SR: the cache is written on another thread, and one worker at a time: writing it all takes seconds once the library is big,
+                    // and every worker used to wait for it at the lock.
+                    bool saveDue;
+
                     lock (saveLock)
                     {
-                        if (lastSave.Elapsed.TotalSeconds > 60)
-                        {
-                            cache.Save();
+                        saveDue = lastSave.Elapsed.TotalSeconds > 60;
+
+                        if (saveDue)
                             lastSave.Restart();
-                        }
                     }
+
+                    if (saveDue)
+                        Task.Run(cache.Save);
                 }
             }
 

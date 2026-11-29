@@ -54,6 +54,9 @@ namespace osu.Game.OsuSR
         private class State
         {
             public readonly object SyncRoot = new object();
+
+            /// <summary>Writes to the file one at a time (the index saves from the background while the screen may save as it is left).</summary>
+            public readonly object SaveLock = new object();
             public readonly Dictionary<string, MapSegment[]> Entries = new Dictionary<string, MapSegment[]>();
             public bool Dirty;
         }
@@ -99,25 +102,28 @@ namespace osu.Game.OsuSR
         /// <summary>Writes what was added since the last time to disk.</summary>
         public void Save()
         {
-            Dictionary<string, MapSegment[]> snapshot;
-
-            lock (state.SyncRoot)
+            lock (state.SaveLock)
             {
-                if (!state.Dirty)
-                    return;
+                Dictionary<string, MapSegment[]> snapshot;
 
-                snapshot = new Dictionary<string, MapSegment[]>(state.Entries);
-                state.Dirty = false;
-            }
+                lock (state.SyncRoot)
+                {
+                    if (!state.Dirty)
+                        return;
 
-            try
-            {
-                using var stream = storage.CreateFileSafely(cache_file);
-                JsonSerializer.Serialize(stream, snapshot);
-            }
-            catch (Exception ex)
-            {
-                Logger.Log($"OSU SR: could not save the segment cache ({ex.Message})");
+                    snapshot = new Dictionary<string, MapSegment[]>(state.Entries);
+                    state.Dirty = false;
+                }
+
+                try
+                {
+                    using var stream = storage.CreateFileSafely(cache_file);
+                    JsonSerializer.Serialize(stream, snapshot);
+                }
+                catch (Exception ex)
+                {
+                    Logger.Log($"OSU SR: could not save the segment cache ({ex.Message})");
+                }
             }
         }
 
