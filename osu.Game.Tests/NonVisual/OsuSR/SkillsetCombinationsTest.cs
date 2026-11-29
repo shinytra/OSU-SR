@@ -265,6 +265,18 @@ namespace osu.Game.Tests.NonVisual.OsuSR
         }
 
         [Test]
+        public void TestSectionStarsAreTheRealStarRating()
+        {
+            var segment = part(new[] { Skillset.Jumps, Skillset.FingerControl },
+                new Dictionary<Skillset, double> { [Skillset.Jumps] = 0.5, [Skillset.FingerControl] = 0.5 },
+                new Dictionary<Skillset, double> { [Skillset.Jumps] = 6, [Skillset.FingerControl] = 6 });
+
+            // No coefficient: the star range sees the section's own difficulty, whatever its skillsets.
+            Assert.That(SkillsetWeights.SectionStars(segment), Is.EqualTo(segment.StarRating));
+            Assert.That(SkillsetWeights.SectionStars(segment with { StarRating = null }), Is.Null);
+        }
+
+        [Test]
         public void TestAdjustedStarsUseTheHardestLabel()
         {
             var segment = part(new[] { Skillset.Jumps, Skillset.FingerControl },

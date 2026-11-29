@@ -485,7 +485,7 @@ namespace osu.Game.OsuSR.Screens
 
                 string state = entry.IsExcluded ? "EXCLUE" : entry.IsModified ? (entry.Auto == null ? "ajoutée" : "corrigée") : "détectée";
                 // OSU SR: stars on the common scale (the skillset coefficients applied), what the part is made of, and whether it is a long or a combo-only part.
-                string details = $"{screen.finder.Weights.AdjustedStars(shown):N2}★ · {shown.ObjectCount} notes · {(shown.EndTime - shown.FirstObjectTime) / 1000:N1} s"
+                string details = $"{SkillsetWeights.SectionStars(shown):N2}★ · {shown.ObjectCount} notes · {(shown.EndTime - shown.FirstObjectTime) / 1000:N1} s"
                                  + (shown.Labels.Count > 0 ? $" · {string.Join(" + ", shown.Labels.Select(l => l.GetDescription()))}" : string.Empty)
                                  + (shown.Long ? " · long" : string.Empty)
                                  + (shown.Mixed ? " · combo seulement" : string.Empty)

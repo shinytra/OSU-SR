@@ -1263,7 +1263,7 @@ namespace osu.Game.OsuSR.Screens
         /// <summary>
         /// A part as it is played for what the player asks, or null if it can't be: with several skillsets, the picked one it is played for
         /// (alternate, see <see cref="SkillsetCombinations.PlayableAs"/>: its dominant skillset, whatever it was found for), or a part that holds all of them
-        /// at a similar level (combo, see <see cref="SkillsetCombinations.IsComboMatch"/>); its star rating on the common scale (see <see cref="SkillsetWeights.AdjustedStars"/>) in range;
+        /// at a similar level (combo, see <see cref="SkillsetCombinations.IsComboMatch"/>); its own star rating (see <see cref="SkillsetWeights.SectionStars"/>) in range;
         /// long streams only with the long option (and only then).
         /// </summary>
         private MapSegment? playable(MapSegment segment, SegmentChoice choice, double minStars, double maxStars)
@@ -1285,7 +1285,8 @@ namespace osu.Game.OsuSR.Screens
                 played = SkillsetCombinations.PlayedAs(segment, skillset);
             }
 
-            if (finder.Weights.AdjustedStars(played) is not double stars || stars < minStars || stars > maxStars)
+            // OSU SR: the star range is the section's real star rating, not a skillset-scaled one.
+            if (SkillsetWeights.SectionStars(played) is not double stars || stars < minStars || stars > maxStars)
                 return null;
 
             if (played.Long != (choice.LongStreams && played.Skillset == Skillset.Streams))
@@ -1749,7 +1750,7 @@ namespace osu.Game.OsuSR.Screens
             ApplyToBackground(b => ((BackgroundScreenBeatmap)b).Beatmap = working);
 
             var info = working.BeatmapInfo;
-            statusText.Text = $"{segment.Skillset.GetDescription()}  ·  {info.Metadata.Artist} - {info.Metadata.Title} [{info.DifficultyName}] (passage {finder.Weights.AdjustedStars(segment):N2}★, map {info.StarRating:N2}★)"
+            statusText.Text = $"{segment.Skillset.GetDescription()}  ·  {info.Metadata.Artist} - {info.Metadata.Title} [{info.DifficultyName}] (passage {SkillsetWeights.SectionStars(segment):N2}★, map {info.StarRating:N2}★)"
                               + tagsText(segment.Skillset, info)
                               + $"  ·  {formatTime(segment.FirstObjectTime)} – {formatTime(segment.EndTime)}";
 
