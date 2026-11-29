@@ -4,8 +4,10 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using osu.Framework.Logging;
+using osu.Game.Rulesets.Objects;
 
 namespace osu.Game.OsuSR
 {
@@ -140,14 +142,32 @@ namespace osu.Game.OsuSR
 
                         applyResync();
 
-                        var slot = SeriesTimeline.Extend(slots, part, previous);
-                        var completedPrevious = previous == null ? null : slots[^2];
-                        double switchTime = completedPrevious == null ? 0 : completedPrevious.EndTime + completedPrevious.Gap / 2;
-                        var objects = finder.CreateSeriesObjects(data, slot, switchTime, state);
+                        // If this part can't be built, the timeline must go back to what it was, or the next part would be placed after a part that never plays.
+                        var slotsBefore = slots.ToList();
+                        SeriesSlot slot;
+                        SeriesSlot? completedPrevious;
+                        double switchTime;
+                        IReadOnlyList<HitObject> objects;
+
+                        try
+                        {
+                            slot = SeriesTimeline.Extend(slots, part, previous);
+                            completedPrevious = previous == null ? null : slots[^2];
+                            switchTime = completedPrevious == null ? 0 : completedPrevious.EndTime + completedPrevious.Gap / 2;
+                            objects = finder.CreateSeriesObjects(data, slot, switchTime, state);
+                        }
+                        catch
+                        {
+                            slots = slotsBefore;
+                            throw;
+                        }
 
                         previous = part;
                         ready.Enqueue(new SeriesPartObjects(part, data, slot, completedPrevious, completedPrevious?.EndTime ?? 0, switchTime, data.Timing, objects));
                         Interlocked.Increment(ref produced);
+
+                        // Only failures in a row count: an endless series survives the odd map that can't be read.
+                        failures = 0;
                     }
                     catch (OperationCanceledException)
                     {

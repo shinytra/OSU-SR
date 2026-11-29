@@ -45,7 +45,8 @@ namespace osu.Game.OsuSR
 
                 using var stream = storage.GetStream(file);
                 using var reader = new System.IO.StreamReader(stream);
-                return JsonConvert.DeserializeObject<SessionSettings>(reader.ReadToEnd()) ?? new SessionSettings();
+                // Replace, not add to, the lists that have a default: otherwise the default skillset (Jumps) would come back every time the settings are loaded.
+                return JsonConvert.DeserializeObject<SessionSettings>(reader.ReadToEnd(), new JsonSerializerSettings { ObjectCreationHandling = ObjectCreationHandling.Replace }) ?? new SessionSettings();
             }
             catch (Exception ex)
             {
