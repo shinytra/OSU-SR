@@ -178,6 +178,7 @@ namespace osu.Game.OsuSR.Screens
         private FillFlowContainer versusPanel = null!;
         private Drawable versusHeader = null!;
         private RoundedButton versusCopyButton = null!;
+        private RoundedButton versusGuestCodeButton = null!;
 
         [Resolved]
         private Clipboard clipboard { get; set; } = null!;
@@ -482,7 +483,7 @@ namespace osu.Game.OsuSR.Screens
                                                     },
                                                     new SettingsTextBox
                                                     {
-                                                        LabelText = "Code du salon de l'hôte (ou adresse IP:port)",
+                                                        LabelText = "Code du salon de l'hôte (l'hôte y colle le code de l'invité si besoin)",
                                                         Current = VersusAddress,
                                                     },
                                                     new SettingsCheckbox
@@ -512,6 +513,13 @@ namespace osu.Game.OsuSR.Screens
                                                             if (versus?.RoomCode is string code)
                                                                 clipboard.SetText(code);
                                                         },
+                                                    },
+                                                    versusGuestCodeButton = new RoundedButton
+                                                    {
+                                                        RelativeSizeAxes = Axes.X,
+                                                        Text = "Connecter avec le code de l'invité (collé ci-dessus)",
+                                                        Alpha = 0,
+                                                        Action = () => versus?.ConnectWithGuestCode(VersusAddress.Value),
                                                     },
                                                     versusDisconnectButton = new RoundedButton
                                                     {
@@ -1610,10 +1618,10 @@ namespace osu.Game.OsuSR.Screens
             if (running || string.IsNullOrWhiteSpace(VersusAddress.Value))
                 return;
 
-            if (!VersusRoomCode.TryDecode(VersusAddress.Value, VersusSession.DEFAULT_PORT, out string host, out int port))
+            if (!VersusRoomCode.TryDecode(VersusAddress.Value, VersusSession.DEFAULT_PORT, out string host, out int tcpPort, out int udpPort))
                 return;
 
-            createVersus().Join(host, port);
+            createVersus().Join(host, tcpPort, udpPort);
             onVersusStateChanged();
         }
 
@@ -1651,6 +1659,7 @@ namespace osu.Game.OsuSR.Screens
             versusHostButton.Enabled.Value = !active && !running;
             versusJoinButton.Enabled.Value = !active && !running;
             versusDisconnectButton.Alpha = active ? 1 : 0;
+            versusGuestCodeButton.Alpha = versus is { Role: VersusRole.Host, IsConnected: false } ? 1 : 0;
             versusCopyButton.Alpha = versus?.RoomCode != null && !versus.IsConnected ? 1 : 0;
             refreshStartButton();
 

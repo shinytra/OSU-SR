@@ -47,7 +47,7 @@ namespace osu.Game.Tests.NonVisual.OsuSR
 
             int port = freePort();
             host.Host(port);
-            guest.Join("127.0.0.1", port);
+            guest.Join("127.0.0.1", port, 0);
 
             waitFor(() => host.OpponentLibrary != null && guest.OpponentLibrary != null);
             return (host, guest);

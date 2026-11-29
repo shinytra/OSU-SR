@@ -29,21 +29,25 @@ namespace osu.Game.OsuSR.Versus
         };
 
         private readonly int port;
+        private readonly UdpClient udp;
         private INatDevice? device;
         private Mapping? mapping;
 
-        public VersusNat(int port)
+        /// <param name="port">The TCP port to open on the router.</param>
+        /// <param name="udp">The UDP socket that will be used for hole punching: its public address is what the other player needs (a router gives a socket one public port).</param>
+        public VersusNat(int port, UdpClient udp)
         {
             this.port = port;
+            this.udp = udp;
         }
 
         /// <summary>
         /// Opens the port on the router, if it allows it, and finds the public address.
         /// </summary>
-        /// <returns>The public address and whether the port could be opened. The address is null if it could not be found.</returns>
-        public async Task<(IPAddress? Address, bool PortOpened)> OpenAsync(CancellationToken token)
+        /// <returns>The public address of the UDP socket and whether the TCP port could be opened. The address is null if it could not be found.</returns>
+        public async Task<(IPEndPoint? UdpEndpoint, bool PortOpened)> OpenAsync(CancellationToken token)
         {
-            var addressTask = Task.Run(() => findPublicAddress(token), token);
+            var addressTask = Task.Run(() => findPublicEndpoint(udp, token), token);
             bool opened = await openPort(token).ConfigureAwait(false);
             return (await addressTask.ConfigureAwait(false), opened);
         }
@@ -87,8 +91,10 @@ namespace osu.Game.OsuSR.Versus
             }
         }
 
-        /// <summary>Asks a public STUN server what address this PC is seen from on the internet (one UDP packet, nothing else is sent).</summary>
-        private static IPAddress? findPublicAddress(CancellationToken token)
+        /// <summary>Asks a public STUN server what address and port the given socket is seen from on the internet (one UDP packet, nothing else is sent).</summary>
+        public static IPEndPoint? FindPublicEndpoint(UdpClient udp, CancellationToken token) => findPublicEndpoint(udp, token);
+
+        private static IPEndPoint? findPublicEndpoint(UdpClient udp, CancellationToken token)
         {
             foreach (var (host, serverPort) in stun_servers)
             {
@@ -96,7 +102,6 @@ namespace osu.Game.OsuSR.Versus
 
                 try
                 {
-                    using var udp = new UdpClient(AddressFamily.InterNetwork);
                     udp.Client.ReceiveTimeout = 2500;
 
                     byte[] request = new byte[20];
@@ -112,20 +117,30 @@ namespace osu.Game.OsuSR.Versus
 
                     var remote = new IPEndPoint(IPAddress.Any, 0);
                     byte[] response = udp.Receive(ref remote);
-                    var address = parseMappedAddress(response);
+                    var endpoint = parseMappedAddress(response);
 
-                    if (address != null)
-                        return address;
+                    if (endpoint != null)
+                        return endpoint;
                 }
                 catch (Exception ex) when (ex is SocketException or ObjectDisposedException)
                 {
+                }
+                finally
+                {
+                    try
+                    {
+                        udp.Client.ReceiveTimeout = 0;
+                    }
+                    catch (ObjectDisposedException)
+                    {
+                    }
                 }
             }
 
             return null;
         }
 
-        private static IPAddress? parseMappedAddress(byte[] response)
+        private static IPEndPoint? parseMappedAddress(byte[] response)
         {
             if (response.Length < 20 || response[0] != 0x01 || response[1] != 0x01)
                 return null;
@@ -147,11 +162,12 @@ namespace osu.Game.OsuSR.Versus
                     if (type == 0x0020)
                     {
                         byte[] cookie = { 0x21, 0x12, 0xA4, 0x42 };
-                        return new IPAddress(Enumerable.Range(0, 4).Select(i => (byte)(response[value + 4 + i] ^ cookie[i])).ToArray());
+                        int xoredPort = (response[value + 2] << 8 | response[value + 3]) ^ 0x2112;
+                        return new IPEndPoint(new IPAddress(Enumerable.Range(0, 4).Select(i => (byte)(response[value + 4 + i] ^ cookie[i])).ToArray()), xoredPort);
                     }
 
                     if (type == 0x0001)
-                        return new IPAddress(response.AsSpan(value + 4, 4));
+                        return new IPEndPoint(new IPAddress(response.AsSpan(value + 4, 4)), response[value + 2] << 8 | response[value + 3]);
                 }
 
                 position = value + length + (4 - length % 4) % 4;
@@ -174,45 +190,55 @@ namespace osu.Game.OsuSR.Versus
     }
 
     /// <summary>
-    /// The room code: a short text that holds the host's public IPv4 address and port, to copy and paste to the other player.
-    /// It looks like <c>SR-7K2M9QX4PB</c>.
+    /// The room code: a short text that holds a public IPv4 address and ports, to copy and paste to the other player.
+    /// It looks like <c>SR-7K2M9QX4PB3ZA</c>. The host's code holds the TCP port (opened with UPnP) and the UDP port (for hole punching);
+    /// the code of a guest, sent back to the host when the direct connection failed, only holds the UDP port.
     /// </summary>
     public static class VersusRoomCode
     {
-        private const string prefix = "SR-";
+        private const string prefix = "SR";
         private const string alphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+        private const int length = 13;
 
-        public static string Encode(IPAddress address, int port)
+        public static string Encode(IPAddress address, int tcpPort, int udpPort)
         {
-            byte[] bytes = address.GetAddressBytes().Concat(new[] { (byte)(port >> 8), (byte)port }).ToArray();
-            ulong value = bytes.Aggregate(0UL, (v, b) => v << 8 | b);
-            var chars = new char[10];
+            byte[] bytes = address.GetAddressBytes()
+                                  .Concat(new[] { (byte)(tcpPort >> 8), (byte)tcpPort, (byte)(udpPort >> 8), (byte)udpPort })
+                                  .ToArray();
 
-            for (int i = 9; i >= 0; i--)
+            ulong value = bytes.Aggregate(0UL, (v, b) => v << 8 | b);
+            var chars = new char[length];
+
+            for (int i = length - 1; i >= 0; i--)
             {
                 chars[i] = alphabet[(int)(value & 31)];
                 value >>= 5;
             }
 
-            return prefix + new string(chars);
+            return prefix + "-" + new string(chars);
         }
 
-        /// <summary>Reads a room code. Also accepts a plain <c>address</c> or <c>address:port</c> (see <paramref name="defaultPort"/>).</summary>
-        public static bool TryDecode(string text, int defaultPort, out string host, out int port)
+        /// <summary>
+        /// Reads a room code. Also accepts a plain <c>address</c> or <c>address:port</c> (TCP only, see <paramref name="defaultPort"/>).
+        /// A port that is not in the code is 0.
+        /// </summary>
+        public static bool TryDecode(string text, int defaultPort, out string host, out int tcpPort, out int udpPort)
         {
             host = string.Empty;
-            port = defaultPort;
+            tcpPort = defaultPort;
+            udpPort = 0;
             text = text.Trim();
 
             string compact = text.Replace("-", string.Empty, StringComparison.Ordinal).Replace(" ", string.Empty, StringComparison.Ordinal).ToUpperInvariant();
 
-            if (compact.StartsWith("SR", StringComparison.Ordinal) && compact.Length == 12 && compact[2..].All(c => alphabet.Contains(c)))
+            if (compact.StartsWith(prefix, StringComparison.Ordinal) && compact.Length == prefix.Length + length && compact[prefix.Length..].All(c => alphabet.Contains(c)))
             {
-                ulong value = compact[2..].Aggregate(0UL, (v, c) => v << 5 | (uint)alphabet.IndexOf(c));
-                byte[] bytes = Enumerable.Range(0, 6).Select(i => (byte)(value >> (8 * (5 - i)))).ToArray();
+                ulong value = compact[prefix.Length..].Aggregate(0UL, (v, c) => v << 5 | (uint)alphabet.IndexOf(c));
+                byte[] bytes = Enumerable.Range(0, 8).Select(i => (byte)(value >> (8 * (7 - i)))).ToArray();
                 host = new IPAddress(bytes[..4]).ToString();
-                port = bytes[4] << 8 | bytes[5];
-                return port > 0;
+                tcpPort = bytes[4] << 8 | bytes[5];
+                udpPort = bytes[6] << 8 | bytes[7];
+                return tcpPort > 0 || udpPort > 0;
             }
 
             if (text.Length == 0)
@@ -224,7 +250,7 @@ namespace osu.Game.OsuSR.Versus
             if (colon > 0 && !text.EndsWith(']') && int.TryParse(text[(colon + 1)..], out int parsed) && parsed is > 0 and < 65536)
             {
                 host = text[..colon];
-                port = parsed;
+                tcpPort = parsed;
             }
 
             return true;

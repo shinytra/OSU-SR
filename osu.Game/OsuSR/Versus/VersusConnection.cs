@@ -20,7 +20,7 @@ namespace osu.Game.OsuSR.Versus
         /// <summary>The longest line accepted (bytes): the library list is the biggest message, a file chunk is much smaller.</summary>
         private const int max_line_length = 16 * 1024 * 1024;
 
-        private readonly TcpClient client;
+        private readonly Stream stream;
         private readonly StreamReader reader;
         private readonly StreamWriter writer;
         private readonly object writeLock = new object();
@@ -31,12 +31,11 @@ namespace osu.Game.OsuSR.Versus
         /// <summary>Raised once, on the reading thread, when the connection ends for whatever reason.</summary>
         public event Action? Closed;
 
-        public VersusConnection(TcpClient client)
+        /// <param name="stream">The way to the other player: a TCP connection's stream, or a <see cref="ReliableUdpStream"/>. Closed with the connection.</param>
+        public VersusConnection(Stream stream)
         {
-            this.client = client;
-            client.NoDelay = true;
+            this.stream = stream;
 
-            var stream = client.GetStream();
             reader = new StreamReader(stream, new UTF8Encoding(false));
             writer = new StreamWriter(stream, new UTF8Encoding(false)) { AutoFlush = true, NewLine = "\n" };
         }
@@ -136,7 +135,7 @@ namespace osu.Game.OsuSR.Versus
 
             try
             {
-                client.Close();
+                stream.Dispose();
             }
             catch
             {
