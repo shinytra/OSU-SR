@@ -23,6 +23,8 @@ namespace osu.Game.OsuSR
         /// <summary>The share of the shorter of two windows that must be common for them to count as the same section.</summary>
         private const double same_section_overlap = 0.5;
 
+        private static readonly JsonSerializerOptions write_options = new JsonSerializerOptions { WriteIndented = true };
+
         private readonly Storage storage;
         private readonly object syncRoot = new object();
         private readonly Dictionary<string, List<SectionOverride>> maps = new Dictionary<string, List<SectionOverride>>();
@@ -91,6 +93,8 @@ namespace osu.Game.OsuSR
         /// <summary>
         /// The sections to play for one skillset of a map: the detected ones minus the corrected ones, plus the corrected ones that now belong to this skillset.
         /// </summary>
+        /// <param name="mapHash">The hash of the map's file.</param>
+        /// <param name="skillset">The skillset the sections are wanted for.</param>
         /// <param name="auto">What the detection found for this skillset.</param>
         public IReadOnlyList<MapSegment> Apply(string mapHash, Skillset skillset, IReadOnlyList<MapSegment> auto)
         {
@@ -201,6 +205,9 @@ namespace osu.Game.OsuSR
         }
 
         /// <summary>The section with another skillset and/or other bounds, as it is played. Everything else (tempo, scores) stays as it was.</summary>
+        /// <param name="skillset">The skillset it now belongs to.</param>
+        /// <param name="firstObjectTime">Time (ms) of its first note.</param>
+        /// <param name="endTime">Time (ms) at which its last note ends.</param>
         /// <param name="basis">The section it comes from (the detected one, or the already corrected one).</param>
         /// <param name="starRating">The star rating of the new bounds (null keeps the one of <paramref name="basis"/>).</param>
         /// <param name="objectCount">The number of hit objects between the new bounds.</param>
@@ -282,7 +289,7 @@ namespace osu.Game.OsuSR
                 try
                 {
                     using var stream = storage.CreateFileSafely(overrides_file);
-                    JsonSerializer.Serialize(stream, maps, new JsonSerializerOptions { WriteIndented = true });
+                    JsonSerializer.Serialize(stream, maps, write_options);
                 }
                 catch (Exception ex)
                 {
