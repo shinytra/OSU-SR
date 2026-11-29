@@ -22,6 +22,7 @@ using osu.Framework.Screens;
 using osu.Game.Beatmaps;
 using osu.Game.Database;
 using osu.Game.Graphics;
+using osu.Game.Graphics.Containers;
 using osu.Game.Graphics.Sprites;
 using osu.Game.Graphics.UserInterfaceV2;
 using osu.Game.Online.API;
@@ -91,6 +92,19 @@ namespace osu.Game.OsuSR.Screens
         public readonly BindableDouble MinimumStars = new BindableDouble(4) { MinValue = 0, MaxValue = 12, Precision = 0.1 };
         public readonly BindableDouble MaximumStars = new BindableDouble(6) { MinValue = 0, MaxValue = 12, Precision = 0.1 };
 
+        /// <summary>How long a played part is at least / at most (seconds). Shorter parts are lengthened around their hard part, longer ones are not picked.</summary>
+        public readonly BindableDouble MinimumDuration = new BindableDouble(0) { MinValue = SegmentDuration.MINIMUM_LIMIT, MaxValue = SegmentDuration.MAXIMUM_LIMIT, Precision = 1 };
+        public readonly BindableDouble MaximumDuration = new BindableDouble(SegmentDuration.MAXIMUM_LIMIT) { MinValue = 5, MaxValue = SegmentDuration.MAXIMUM_LIMIT, Precision = 1 };
+
+        /// <summary>How long the whole session lasts (minutes): after that, no new part is started. 0 for no limit.</summary>
+        public readonly BindableDouble SessionMinutes = new BindableDouble(0) { MinValue = 0, MaxValue = 120, Precision = 5 };
+
+        private readonly Stopwatch sessionClock = new Stopwatch();
+
+        private bool timeIsUp => SessionMinutes.Value > 0 && sessionClock.Elapsed.TotalMinutes >= SessionMinutes.Value;
+
+        private SegmentDuration duration => new SegmentDuration(MinimumDuration.Value, MaximumDuration.Value);
+
         /// <summary>Whether maps that the community tagged for the selected skillsets are picked more often (from the local metadata cache, no network).</summary>
         public readonly BindableBool PreferTaggedMaps = new BindableBool(true);
 
@@ -146,6 +160,7 @@ namespace osu.Game.OsuSR.Screens
         private IDisposable? modSelectRegistration;
         private RoundedButton modsButton = null!;
         private SettingsSlider<int> seriesLengthSlider = null!;
+        private FillFlowContainer seriesOptions = null!;
 
         [Resolved]
         private IOverlayManager? overlayManager { get; set; }
@@ -223,6 +238,9 @@ namespace osu.Game.OsuSR.Screens
             settings = SessionSettings.Load(storage);
             MinimumStars.Value = settings.MinimumStars;
             MaximumStars.Value = Math.Max(settings.MinimumStars, settings.MaximumStars);
+            MaximumDuration.Value = Math.Max(5, settings.MaximumDuration);
+            MinimumDuration.Value = Math.Min(settings.MinimumDuration, MaximumDuration.Value);
+            SessionMinutes.Value = settings.SessionMinutes;
             PreferTaggedMaps.Value = settings.PreferTaggedMaps;
             MatchBpm.Value = settings.MatchBpm;
             SeriesMode.Value = settings.SeriesMode;
@@ -251,200 +269,240 @@ namespace osu.Game.OsuSR.Screens
             modSelect.SelectedMods.BindTo(SelectedMods);
             LoadComponent(modSelect);
 
+            // The setup is taller than a small window: the whole screen scrolls.
             InternalChildren = new Drawable[]
             {
-                new FillFlowContainer
+                new OsuScrollContainer
                 {
-                    Anchor = Anchor.Centre,
-                    Origin = Anchor.Centre,
-                    Width = 480,
-                    AutoSizeAxes = Axes.Y,
-                    Direction = FillDirection.Vertical,
-                    Spacing = new Vector2(0, 15),
-                    Children = new Drawable[]
+                    RelativeSizeAxes = Axes.Both,
+                    Child = new FillFlowContainer
                     {
-                        titleText = new OsuSpriteText
+                        Anchor = Anchor.TopCentre,
+                        Origin = Anchor.TopCentre,
+                        Padding = new MarginPadding { Vertical = 20 },
+                        Width = 560,
+                        AutoSizeAxes = Axes.Y,
+                        Direction = FillDirection.Vertical,
+                        Spacing = new Vector2(0, 15),
+                        Children = new Drawable[]
                         {
-                            Anchor = Anchor.TopCentre,
-                            Origin = Anchor.TopCentre,
-                            Font = OsuFont.Default.With(size: 36, weight: FontWeight.Bold),
-                        },
-                        setupPanel = new Container
-                        {
-                            RelativeSizeAxes = Axes.X,
-                            AutoSizeAxes = Axes.Y,
-                            Masking = true,
-                            CornerRadius = 10,
-                            Children = new Drawable[]
+                            titleText = new OsuSpriteText
                             {
-                                new Box
+                                Anchor = Anchor.TopCentre,
+                                Origin = Anchor.TopCentre,
+                                Font = OsuFont.Default.With(size: 36, weight: FontWeight.Bold),
+                            },
+                            setupPanel = new Container
+                            {
+                                RelativeSizeAxes = Axes.X,
+                                AutoSizeAxes = Axes.Y,
+                                Masking = true,
+                                CornerRadius = 10,
+                                Children = new Drawable[]
                                 {
-                                    RelativeSizeAxes = Axes.Both,
-                                    Colour = colours.Gray3,
-                                    Alpha = 0.8f,
-                                },
-                                new FillFlowContainer
-                                {
-                                    RelativeSizeAxes = Axes.X,
-                                    AutoSizeAxes = Axes.Y,
-                                    Direction = FillDirection.Vertical,
-                                    Padding = new MarginPadding(15),
-                                    Spacing = new Vector2(0, 10),
-                                    Children = new Drawable[]
+                                    new Box
                                     {
-                                        new OsuSpriteText
+                                        RelativeSizeAxes = Axes.Both,
+                                        Colour = colours.Gray3,
+                                        Alpha = 0.8f,
+                                    },
+                                    new FillFlowContainer
+                                    {
+                                        RelativeSizeAxes = Axes.X,
+                                        AutoSizeAxes = Axes.Y,
+                                        Direction = FillDirection.Vertical,
+                                        Padding = new MarginPadding(15),
+                                        Spacing = new Vector2(0, 10),
+                                        Children = new[]
                                         {
-                                            Text = "Skillsets (plusieurs : voir le mode ci-dessous)",
-                                            Font = OsuFont.Default.With(size: 16, weight: FontWeight.SemiBold),
-                                            Margin = new MarginPadding { Horizontal = 20 },
-                                        },
-                                        new GridContainer
-                                        {
-                                            RelativeSizeAxes = Axes.X,
-                                            AutoSizeAxes = Axes.Y,
-                                            ColumnDimensions = new[] { new Dimension(), new Dimension() },
-                                            RowDimensions = Enumerable.Range(0, (pickableSkillsets.Count + 1) / 2).Select(_ => new Dimension(GridSizeMode.AutoSize)).ToArray(),
-                                            // Every row needs both cells, so an odd count leaves an empty one.
-                                            Content = pickableSkillsets.Chunk(2).Select(row => row.Select(p => (Drawable)new SettingsCheckbox
+                                            section("Skillsets", "plusieurs = passages mélangés", colours),
+                                            new GridContainer
                                             {
-                                                LabelText = p.Key.GetDescription(),
-                                                Current = p.Value,
-                                            }).Append(Empty()).Take(2).ToArray()).ToArray(),
-                                        },
-                                        new SettingsEnumDropdown<SkillsetMixMode>
-                                        {
-                                            LabelText = "Plusieurs skillsets",
-                                            TooltipText = "Alterner : chaque passage est d'un des skillsets, à tour de rôle. "
-                                                          + "Combo : chaque passage contient tous les skillsets cochés (au moins 30 % des notes chacun) à un niveau proche.",
-                                            Current = MixMode,
-                                        },
-                                        new SettingsCheckbox
-                                        {
-                                            LabelText = "Streams : passages longs (endurance, 20-30 s)",
-                                            Current = LongStreams,
-                                        },
-                                        new SettingsSlider<double>
-                                        {
-                                            LabelText = "Étoiles minimum (du passage)",
-                                            Current = MinimumStars,
-                                            KeyboardStep = 0.1f,
-                                        },
-                                        new SettingsSlider<double>
-                                        {
-                                            LabelText = "Étoiles maximum (du passage)",
-                                            Current = MaximumStars,
-                                            KeyboardStep = 0.1f,
-                                        },
-                                        modsButton = new RoundedButton
-                                        {
-                                            RelativeSizeAxes = Axes.X,
-                                            Action = () => modSelect.ToggleVisibility(),
-                                        },
-                                        new SettingsCheckbox
-                                        {
-                                            LabelText = "Préférer les maps taguées par la communauté",
-                                            Current = PreferTaggedMaps,
-                                        },
-                                        new SettingsCheckbox
-                                        {
-                                            LabelText = "Accorder les BPM entre passages",
-                                            Current = MatchBpm,
-                                        },
-                                        new SettingsCheckbox
-                                        {
-                                            LabelText = "Mode série (aucune pause entre les passages)",
-                                            Current = SeriesMode,
-                                        },
-                                        new SettingsCheckbox
-                                        {
-                                            LabelText = "Série infinie (jusqu'à ce que tu quittes)",
-                                            Current = InfiniteMode,
-                                        },
-                                        new SettingsCheckbox
-                                        {
-                                            LabelText = "Inclure les maps sans statut en ligne (si tes maps ne sont pas reconnues ranked/loved)",
-                                            Current = IncludeUnknownStatus,
-                                        },
-                                        new SettingsCheckbox
-                                        {
-                                            LabelText = "Difficulté adaptative (selon ta précision)",
-                                            Current = AdaptiveDifficulty,
-                                        },
-                                        seriesLengthSlider = new SettingsSlider<int>
-                                        {
-                                            LabelText = "Nombre de passages de la série",
-                                            Current = SeriesLength,
-                                        },
-                                        feedbackSummaryText = new OsuSpriteText
-                                        {
-                                            Font = OsuFont.Default.With(size: 14),
-                                            Colour = colours.Yellow,
-                                        },
-                                        new RoundedButton
-                                        {
-                                            RelativeSizeAxes = Axes.X,
-                                            Text = "Réinitialiser les seuils",
-                                            Action = () =>
-                                            {
-                                                Feedback.ResetAdjustments();
-                                                updateFeedbackSummary();
+                                                RelativeSizeAxes = Axes.X,
+                                                AutoSizeAxes = Axes.Y,
+                                                ColumnDimensions = new[] { new Dimension(), new Dimension() },
+                                                RowDimensions = Enumerable.Range(0, (pickableSkillsets.Count + 1) / 2).Select(_ => new Dimension(GridSizeMode.AutoSize)).ToArray(),
+                                                // Every row needs both cells, so an odd count leaves an empty one.
+                                                Content = pickableSkillsets.Chunk(2).Select(row => row.Select(p => (Drawable)new SettingsCheckbox
+                                                {
+                                                    LabelText = p.Key.GetDescription(),
+                                                    Current = p.Value,
+                                                }).Append(Empty()).Take(2).ToArray()).ToArray(),
                                             },
-                                        },
-                                        // OSU SR: see every indexed map and correct its sections.
-                                        new RoundedButton
-                                        {
-                                            RelativeSizeAxes = Axes.X,
-                                            Text = "Index des maps (voir et corriger les sections)",
-                                            Action = () => this.Push(new MapIndexScreen(segmentCache, finder, Feedback.PurityAdjustments, IncludeUnknownStatus.Value)),
-                                        },
-                                        startButton = new RoundedButton
-                                        {
-                                            RelativeSizeAxes = Axes.X,
-                                            Text = "Commencer",
-                                            Action = startSession,
-                                        },
-                                    }
-                                },
-                            }
-                        },
-                        countdownText = new OsuSpriteText
-                        {
-                            Anchor = Anchor.TopCentre,
-                            Origin = Anchor.TopCentre,
-                            Font = OsuFont.Default.With(size: 72, weight: FontWeight.Bold),
-                            Alpha = 0,
-                        },
-                        statusText = new OsuSpriteText
-                        {
-                            Anchor = Anchor.TopCentre,
-                            Origin = Anchor.TopCentre,
-                            Font = OsuFont.Default.With(size: 18),
-                        },
-                        indexText = new OsuSpriteText
-                        {
-                            Anchor = Anchor.TopCentre,
-                            Origin = Anchor.TopCentre,
-                            Font = OsuFont.Default.With(size: 14),
-                            Alpha = 0.7f,
-                        },
-                        lastResultText = new OsuSpriteText
-                        {
-                            Anchor = Anchor.TopCentre,
-                            Origin = Anchor.TopCentre,
-                            Font = OsuFont.Default.With(size: 18),
-                            Colour = colours.Yellow,
-                        },
+                                            new SettingsEnumDropdown<SkillsetMixMode>
+                                            {
+                                                LabelText = "Plusieurs skillsets",
+                                                TooltipText = "Alterner : chaque passage est d'un des skillsets, à tour de rôle. "
+                                                              + "Combo : chaque passage contient tous les skillsets cochés (au moins 30 % des notes chacun) à un niveau proche.",
+                                                Current = MixMode,
+                                            },
+                                            new SettingsCheckbox
+                                            {
+                                                LabelText = "Streams : passages longs (endurance, 20-30 s)",
+                                                Current = LongStreams,
+                                            },
+                                            section("Difficulté", "étoiles du passage joué", colours),
+                                            new SettingsSlider<double>
+                                            {
+                                                LabelText = "Étoiles minimum",
+                                                Current = MinimumStars,
+                                                KeyboardStep = 0.1f,
+                                            },
+                                            new SettingsSlider<double>
+                                            {
+                                                LabelText = "Étoiles maximum",
+                                                Current = MaximumStars,
+                                                KeyboardStep = 0.1f,
+                                            },
+                                            section("Durée d'un passage", "secondes, du premier au dernier cercle", colours),
+                                            new SettingsSlider<double>
+                                            {
+                                                LabelText = "Durée minimum (plus court = rallongé autour du passage dur)",
+                                                Current = MinimumDuration,
+                                                KeyboardStep = 1,
+                                            },
+                                            new SettingsSlider<double>
+                                            {
+                                                LabelText = "Durée maximum (plus long = pas choisi)",
+                                                Current = MaximumDuration,
+                                                KeyboardStep = 1,
+                                            },
+                                            new SettingsSlider<double>
+                                            {
+                                                LabelText = "Durée de la session en minutes (0 = illimitée)",
+                                                Current = SessionMinutes,
+                                                KeyboardStep = 5,
+                                            },
+                                            section("Mods", null, colours),
+                                            modsButton = new RoundedButton
+                                            {
+                                                RelativeSizeAxes = Axes.X,
+                                                Action = () => modSelect.ToggleVisibility(),
+                                            },
+                                            section("Choix des maps", null, colours),
+                                            new SettingsCheckbox
+                                            {
+                                                LabelText = "Préférer les maps taguées par la communauté",
+                                                Current = PreferTaggedMaps,
+                                            },
+                                            new SettingsCheckbox
+                                            {
+                                                LabelText = "Accorder les BPM entre passages",
+                                                Current = MatchBpm,
+                                            },
+                                            new SettingsCheckbox
+                                            {
+                                                LabelText = "Inclure les maps sans statut en ligne (si tes maps ne sont pas reconnues ranked/loved)",
+                                                Current = IncludeUnknownStatus,
+                                            },
+                                            section("Série", "enchaîne les passages sans pause", colours),
+                                            new SettingsCheckbox
+                                            {
+                                                LabelText = "Mode série (aucune pause entre les passages)",
+                                                Current = SeriesMode,
+                                            },
+                                            seriesOptions = new FillFlowContainer
+                                            {
+                                                RelativeSizeAxes = Axes.X,
+                                                AutoSizeAxes = Axes.Y,
+                                                Direction = FillDirection.Vertical,
+                                                Spacing = new Vector2(0, 10),
+                                                Children = new Drawable[]
+                                                {
+                                                    new SettingsCheckbox
+                                                    {
+                                                        LabelText = "Série infinie (jusqu'à ce que tu quittes)",
+                                                        Current = InfiniteMode,
+                                                    },
+                                                    seriesLengthSlider = new SettingsSlider<int>
+                                                    {
+                                                        LabelText = "Nombre de passages de la série",
+                                                        Current = SeriesLength,
+                                                    },
+                                                    new SettingsCheckbox
+                                                    {
+                                                        LabelText = "Difficulté adaptative (selon ta précision)",
+                                                        Current = AdaptiveDifficulty,
+                                                    },
+                                                },
+                                            },
+                                            section("Classification", null, colours),
+                                            feedbackSummaryText = new OsuSpriteText
+                                            {
+                                                Font = OsuFont.Default.With(size: 14),
+                                                Colour = colours.Yellow,
+                                            },
+                                            new RoundedButton
+                                            {
+                                                RelativeSizeAxes = Axes.X,
+                                                Text = "Réinitialiser les seuils",
+                                                Action = () =>
+                                                {
+                                                    Feedback.ResetAdjustments();
+                                                    updateFeedbackSummary();
+                                                },
+                                            },
+                                            // OSU SR: see every indexed map and correct its sections.
+                                            new RoundedButton
+                                            {
+                                                RelativeSizeAxes = Axes.X,
+                                                Text = "Index des maps (voir et corriger les sections)",
+                                                Action = () => this.Push(new MapIndexScreen(segmentCache, finder, Feedback.PurityAdjustments, IncludeUnknownStatus.Value)),
+                                            },
+                                            startButton = new RoundedButton
+                                            {
+                                                RelativeSizeAxes = Axes.X,
+                                                Text = "Commencer",
+                                                Action = startSession,
+                                            },
+                                        }
+                                    },
+                                }
+                            },
+                            countdownText = new OsuSpriteText
+                            {
+                                Anchor = Anchor.TopCentre,
+                                Origin = Anchor.TopCentre,
+                                Font = OsuFont.Default.With(size: 72, weight: FontWeight.Bold),
+                                Alpha = 0,
+                            },
+                            statusText = new OsuSpriteText
+                            {
+                                Anchor = Anchor.TopCentre,
+                                Origin = Anchor.TopCentre,
+                                Font = OsuFont.Default.With(size: 18),
+                            },
+                            indexText = new OsuSpriteText
+                            {
+                                Anchor = Anchor.TopCentre,
+                                Origin = Anchor.TopCentre,
+                                Font = OsuFont.Default.With(size: 14),
+                                Alpha = 0.7f,
+                            },
+                            lastResultText = new OsuSpriteText
+                            {
+                                Anchor = Anchor.TopCentre,
+                                Origin = Anchor.TopCentre,
+                                Font = OsuFont.Default.With(size: 18),
+                                Colour = colours.Yellow,
+                            },
+                        }
                     }
                 },
             };
 
             // A series that never ends has no number of parts.
             InfiniteMode.BindValueChanged(v => seriesLengthSlider.Alpha = v.NewValue ? 0 : 1, true);
+            // The options of a series only matter in series mode.
+            SeriesMode.BindValueChanged(v => seriesOptions.Alpha = v.NewValue ? 1 : 0.4f, true);
             SelectedMods.BindValueChanged(_ => modsChanged(), true);
 
             MinimumStars.BindValueChanged(_ => saveSettings());
             MaximumStars.BindValueChanged(_ => saveSettings());
             SeriesLength.BindValueChanged(_ => saveSettings());
+            MinimumDuration.BindValueChanged(_ => saveSettings());
+            MaximumDuration.BindValueChanged(_ => saveSettings());
+            SessionMinutes.BindValueChanged(_ => saveSettings());
 
             foreach (var option in new[] { PreferTaggedMaps, MatchBpm, SeriesMode, InfiniteMode, IncludeUnknownStatus, AdaptiveDifficulty, LongStreams })
                 option.BindValueChanged(_ => saveSettings());
@@ -465,7 +523,40 @@ namespace osu.Game.OsuSR.Screens
             {
                 if (MinimumStars.Value > v.NewValue) MinimumStars.Value = v.NewValue;
             });
+            MinimumDuration.BindValueChanged(v =>
+            {
+                if (MaximumDuration.Value < v.NewValue) MaximumDuration.Value = Math.Max(v.NewValue, MaximumDuration.MinValue);
+            });
+            MaximumDuration.BindValueChanged(v =>
+            {
+                if (MinimumDuration.Value > v.NewValue) MinimumDuration.Value = v.NewValue;
+            });
         }
+
+        /// <summary>A heading that groups the options below it.</summary>
+        private static Drawable section(string title, string? hint, OsuColour colours) => new FillFlowContainer
+        {
+            RelativeSizeAxes = Axes.X,
+            AutoSizeAxes = Axes.Y,
+            Direction = FillDirection.Horizontal,
+            Spacing = new Vector2(8, 0),
+            Margin = new MarginPadding { Top = 10, Horizontal = 20 },
+            Children = new Drawable[]
+            {
+                new OsuSpriteText
+                {
+                    Text = title,
+                    Font = OsuFont.Default.With(size: 18, weight: FontWeight.Bold),
+                    Colour = colours.Blue,
+                },
+                new OsuSpriteText
+                {
+                    Text = hint ?? string.Empty,
+                    Font = OsuFont.Default.With(size: 13),
+                    Alpha = 0.6f,
+                },
+            },
+        };
 
         private void updateFeedbackSummary()
         {
@@ -484,6 +575,9 @@ namespace osu.Game.OsuSR.Screens
             settings.MinimumStars = MinimumStars.Value;
             settings.MaximumStars = MaximumStars.Value;
             settings.Mods = SelectedMods.Value.Select(m => new APIMod(m)).ToList();
+            settings.MinimumDuration = MinimumDuration.Value;
+            settings.MaximumDuration = MaximumDuration.Value;
+            settings.SessionMinutes = SessionMinutes.Value;
             settings.PreferTaggedMaps = PreferTaggedMaps.Value;
             settings.MatchBpm = MatchBpm.Value;
             settings.SeriesMode = SeriesMode.Value;
@@ -596,6 +690,12 @@ namespace osu.Game.OsuSR.Screens
             results.Add(player.Result);
             lastResultText.Text = $"Dernier passage : {player.Result.Accuracy:P2}, combo {player.Result.MaxCombo}x, score {player.Result.TotalScore:N0}  ·  {results.Count} passage(s), précision moyenne {results.Average(r => r.Accuracy):P2}";
 
+            if (timeIsUp)
+            {
+                stopSession("Temps écoulé : session terminée.");
+                return;
+            }
+
             prepareNextSegment();
         }
 
@@ -636,6 +736,7 @@ namespace osu.Game.OsuSR.Screens
             currentBeatmapId = null;
             currentBpm = null;
             lastResultText.Text = string.Empty;
+            sessionClock.Restart();
             setupPanel.FadeOut(200);
 
             if (SeriesMode.Value)
@@ -696,8 +797,23 @@ namespace osu.Game.OsuSR.Screens
             finder.PurityAdjustments = Feedback.PurityAdjustments;
 
             var recentMaps = excluded is Guid id ? new[] { id } : Array.Empty<Guid>();
+            var wantedDuration = duration;
 
-            return Task.Run(() => findNextSegment(loadPool(skillsets, min, max, preferTagged, IncludeUnknownStatus.Value), choice, min, max, previousBpm, recentMaps, recent, cancellationToken), cancellationToken);
+            return Task.Run(() =>
+            {
+                var found = findNextSegment(loadPool(skillsets, min, max, preferTagged, IncludeUnknownStatus.Value), choice, min, max, previousBpm, recentMaps, recent, wantedDuration, cancellationToken);
+
+                if (found is not { } part)
+                    return found;
+
+                // A part shorter than the wanted minimum gets more of its build-up and of what follows.
+                double missing = wantedDuration.Missing(part.Segment);
+
+                if (missing <= 0)
+                    return found;
+
+                return (part.Beatmap, finder.ExtendSegment(part.Beatmap, part.Segment, missing * 0.6, missing * 0.4, cancellationToken));
+            }, cancellationToken);
         }
 
         private void handleSearchResult(Task<(WorkingBeatmap Beatmap, MapSegment Segment)?> search, CancellationTokenSource cancellation)
@@ -803,7 +919,7 @@ namespace osu.Game.OsuSR.Screens
         // candidates: the maps to pick from (see loadPool). recentMaps: maps played lately, which are skipped as long as there are others.
         private (WorkingBeatmap Beatmap, MapSegment Segment)? findNextSegment(
             List<(Guid ID, double Weight, double BPM, string Hash)> candidates, SegmentChoice choice, double minStars, double maxStars, double? previousBpm, IReadOnlyCollection<Guid> recentMaps,
-            Skillset[] recentSkillsets, CancellationToken cancellationToken)
+            Skillset[] recentSkillsets, SegmentDuration wantedDuration, CancellationToken cancellationToken)
         {
             var pool = candidates;
             var skillsets = choice.Skillsets;
@@ -830,7 +946,7 @@ namespace osu.Game.OsuSR.Screens
             var preference = skillsets.OrderBy(s => Array.LastIndexOf(recentSkillsets, s)).ThenBy(_ => Random.Shared.Next()).ToArray();
 
             // Parts already analysed (see startIndexing) are looked up instead of tried: filter all of them, then pick one at random.
-            var indexed = pickFromIndex(pool, choice, minStars, maxStars, recentMaps, recentSkillsets);
+            var indexed = pickFromIndex(pool, choice, minStars, maxStars, recentMaps, recentSkillsets, wantedDuration);
 
             if (indexed != null)
                 return indexed;
@@ -885,7 +1001,7 @@ namespace osu.Game.OsuSR.Screens
                             continue;
 
                         var inRange = segments.Select(s => s with { BeatmapID = id })
-                                              .Where(s => fits(s, choice, minStars, maxStars))
+                                              .Where(s => fits(s, choice, minStars, maxStars) && wantedDuration.Fits(s))
                                               .ToList();
 
                         if (inRange.Count == 0)
@@ -910,7 +1026,7 @@ namespace osu.Game.OsuSR.Screens
         /// </summary>
         private (WorkingBeatmap Beatmap, MapSegment Segment)? pickFromIndex(
             List<(Guid ID, double Weight, double BPM, string Hash)> pool, SegmentChoice choice, double minStars, double maxStars,
-            IReadOnlyCollection<Guid> recentMaps, Skillset[] recentSkillsets)
+            IReadOnlyCollection<Guid> recentMaps, Skillset[] recentSkillsets, SegmentDuration wantedDuration)
         {
             var candidates = new List<(Guid ID, double Weight, MapSegment Segment, bool Recent)>();
             var adjustments = finder.PurityAdjustments;
@@ -928,7 +1044,7 @@ namespace osu.Game.OsuSR.Screens
                     // OSU SR: the player's corrections (excluded sections, other skillsets or bounds) apply to what is played, not to the index.
                     foreach (var segment in segmentCache.WithOverrides(hash, skillset, found))
                     {
-                        if (fits(segment, choice, minStars, maxStars) && seen.Add((segment.FirstObjectTime, segment.EndTime)))
+                        if (fits(segment, choice, minStars, maxStars) && wantedDuration.Fits(segment) && seen.Add((segment.FirstObjectTime, segment.EndTime)))
                             candidates.Add((id, weight, segment with { BeatmapID = id }, recentMaps.Contains(id)));
                     }
                 }
@@ -1303,25 +1419,30 @@ namespace osu.Game.OsuSR.Screens
             SeriesFeed? seriesFeed = null;
             bool adaptive = AdaptiveDifficulty.Value;
             bool includeUnknown = IncludeUnknownStatus.Value;
+            var wantedDuration = duration;
 
             // The candidates are looked up once for the whole series, not for each part.
             List<(Guid ID, double Weight, double BPM, string Hash)>? pool = null;
 
             SeriesPart? findNext(CancellationToken token)
             {
+                // The session's time is up: no more parts, the series ends after the one that is playing.
+                if (timeIsUp)
+                    return null;
+
                 // With adaptive difficulty the candidates cover the range the offset can reach.
                 double reach = adaptive ? SeriesFeed.MAXIMUM_STAR_OFFSET : 0;
                 pool ??= loadPool(skillsets, Math.Max(0, min - reach), max + reach, preferTagged, includeUnknown);
 
                 double offset = adaptive ? seriesFeed?.StarOffset ?? 0 : 0;
-                var found = findNextSegment(pool, choice, Math.Max(0, min + offset), max + offset, matchBpm ? bpm : null, recentMaps, played.ToArray(), token);
+                var found = findNextSegment(pool, choice, Math.Max(0, min + offset), max + offset, matchBpm ? bpm : null, recentMaps, played.ToArray(), wantedDuration, token);
 
                 // Nothing in the shifted range: try the range as chosen, and then without keeping the tempo, before giving up.
                 if (found == null && offset != 0)
-                    found = findNextSegment(pool, choice, min, max, matchBpm ? bpm : null, recentMaps, played.ToArray(), token);
+                    found = findNextSegment(pool, choice, min, max, matchBpm ? bpm : null, recentMaps, played.ToArray(), wantedDuration, token);
 
                 if (found == null && matchBpm && bpm != null)
-                    found = findNextSegment(pool, choice, Math.Max(0, min + offset), max + offset, null, recentMaps, played.ToArray(), token);
+                    found = findNextSegment(pool, choice, Math.Max(0, min + offset), max + offset, null, recentMaps, played.ToArray(), wantedDuration, token);
 
                 if (found == null)
                     return null;
@@ -1337,10 +1458,11 @@ namespace osu.Game.OsuSR.Screens
 
                 bpm = working.BeatmapInfo.BPM;
 
-                return new SeriesPart(working, seriesFinder.ExtendSegment(working, segment, PRE_DROP, POST_DROP, token));
+                var (before, after) = wantedDuration.SeriesExtension(segment, PRE_DROP, POST_DROP);
+                return new SeriesPart(working, seriesFinder.ExtendSegment(working, segment, before, after, token));
             }
 
-            var feed = new SeriesFeed(seriesFinder, findNext, InfiniteMode.Value ? int.MaxValue : SeriesLength.Value);
+            var feed = new SeriesFeed(seriesFinder, findNext, InfiniteMode.Value ? (SessionMinutes.Value > 0 ? int.MaxValue - 1 : int.MaxValue) : SeriesLength.Value);
             seriesFeed = feed;
             feed.Start();
 

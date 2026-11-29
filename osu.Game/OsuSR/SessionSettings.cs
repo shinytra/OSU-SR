@@ -24,6 +24,14 @@ namespace osu.Game.OsuSR
         public List<string> Skillsets { get; set; } = new List<string> { nameof(Skillset.Jumps) };
         public double MinimumStars { get; set; } = 4;
         public double MaximumStars { get; set; } = 6;
+
+        /// <summary>Shortest and longest a played part may be (seconds, from its first to its last note). The defaults leave every part as found.</summary>
+        public double MinimumDuration { get; set; }
+        public double MaximumDuration { get; set; } = SegmentDuration.MAXIMUM_LIMIT;
+
+        /// <summary>How long the whole session lasts (minutes), 0 for no limit.</summary>
+        public double SessionMinutes { get; set; }
+
         public List<APIMod> Mods { get; set; } = new List<APIMod>();
         public bool PreferTaggedMaps { get; set; } = true;
         public bool MatchBpm { get; set; } = true;
