@@ -162,6 +162,7 @@ namespace osu.Game.Screens.Menu
                             },
                             OnSolo = loadSongSelect,
                             OnTraining = () => this.Push(new TrainingSession()),
+                            OnVersus = () => this.Push(new TrainingSession(versusScreen: true)),
                             OnMultiplayer = () => this.Push(new Multiplayer()),
                             OnQuickPlay = loadQuickPlay,
                             OnRankedPlay = loadRankedPlay,

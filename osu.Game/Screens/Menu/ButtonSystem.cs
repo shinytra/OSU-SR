@@ -51,6 +51,7 @@ namespace osu.Game.Screens.Menu
         /// OSU SR: opens the continuous training session screen (the skillset is picked there).
         /// </summary>
         public Action? OnTraining;
+        public Action? OnVersus; // OSU SR: P2P versus (WIP)
         public Action? OnSettings;
         public Action? OnMultiplayer;
         public Action? OnQuickPlay;
@@ -189,6 +190,7 @@ namespace osu.Game.Screens.Menu
                     Padding = new MarginPadding { Left = WEDGE_WIDTH },
                 });
                 buttonsTopLevel.Add(new MainMenuButton("training", @"button-default-select", FontAwesome.Solid.Dumbbell, new Color4(204, 68, 102, 255), (_, _) => OnTraining?.Invoke(), Key.T));
+                buttonsTopLevel.Add(new MainMenuButton("versus", @"button-default-select", FontAwesome.Solid.UserFriends, new Color4(68, 136, 204, 255), (_, _) => OnVersus?.Invoke(), Key.V));
             }
             else
             {
