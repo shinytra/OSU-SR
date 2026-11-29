@@ -16,7 +16,8 @@ namespace osu.Game.OsuSR
     public interface ISkillsetSegmentFinder
     {
         /// <summary>
-        /// Returns up to <paramref name="maxSegments"/> non-overlapping segments, hardest first.
+        /// Returns up to <paramref name="maxSegments"/> non-overlapping regular segments, hardest first, followed by the long ones (streams only,
+        /// see <see cref="MapSegment.Long"/>) and the mixed ones for the combo mode (see <see cref="MapSegment.Mixed"/>).
         /// </summary>
         IReadOnlyList<MapSegment> FindSegments(IWorkingBeatmap beatmap, Skillset skillset, int maxSegments, CancellationToken cancellationToken = default);
 

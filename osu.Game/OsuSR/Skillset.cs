@@ -2,6 +2,7 @@
 // See the LICENCE file in the repository root for full licence text.
 
 using System.ComponentModel;
+using System.Text.Json.Serialization;
 
 namespace osu.Game.OsuSR
 {
@@ -9,66 +10,53 @@ namespace osu.Game.OsuSR
     /// A skill that an OSU SR session can train.
     /// Each one is detected from note patterns (see PatternClassifier and SkillsetSegmentFinder in the osu! ruleset).
     /// </summary>
+    /// <remarks>
+    /// The numbers are saved in the cache and the corrections files: they must never change.
+    /// Numbers of removed skillsets (1 flow aim, 9 high AR, 10 stamina, 12 jumps + streams, 13 flow + streams, 14 tech + sliders) are never reused,
+    /// so files written before can still be read (see <see cref="SkillsetMigration"/>).
+    /// Several skillsets are trained together with the combo mode of a session (see <see cref="SkillsetCombinations"/>), not with mixed skillsets.
+    /// </remarks>
+    [JsonConverter(typeof(SkillsetJsonConverter))]
     public enum Skillset
     {
-        /// <summary>1/2 jumps that change direction (snap aim).</summary>
+        /// <summary>1/2 to 1/1 moves of 2+ radii: snap aim, and wide jumps slow enough to be single-tapped.</summary>
         [Description("Jumps")]
-        Jumps,
+        Jumps = 0,
 
-        /// <summary>Spaced moves that keep their direction: flowing jumps, curved spaced streams.</summary>
-        [Description("Flow aim")]
-        FlowAim,
-
-        /// <summary>Streams of 9+ notes.</summary>
+        /// <summary>Streams of 9+ notes at stream speed, spaced ones included. Long ones (deathstreams) with the session's "long" option.</summary>
         [Description("Streams")]
-        Streams,
+        Streams = 2,
 
-        /// <summary>Streams with large spacing.</summary>
+        /// <summary>Streams with large spacing. Always streams too (a spaced stream part counts for <see cref="Streams"/>, not the reverse).</summary>
         [Description("Spaced streams")]
-        SpacedStreams,
+        SpacedStreams = 3,
 
-        /// <summary>Bursts and fast 1/2 that need alternating.</summary>
-        [Description("Bursts / Alt")]
-        Alt,
+        /// <summary>Continuous notes slower than streams but too fast to single-tap (gaps of about 105 to 150 ms, whatever their snap), flowing aim at that speed included.</summary>
+        [Description("Alt")]
+        Alt = 4,
 
-        /// <summary>Changing rhythms and odd snaps.</summary>
+        /// <summary>Changing rhythms, complex rhythms and odd snaps.</summary>
         [Description("Finger control")]
-        FingerControl,
+        FingerControl = 5,
 
-        /// <summary>Sliders with varied velocity or repeats, rhythm changes around sliders.</summary>
+        /// <summary>Rhythm and structure complexity: spacing that goes against the rhythm, complex slider shapes, slider velocity changes, off-grid slider ends.</summary>
         [Description("Tech")]
-        Tech,
+        Tech = 6,
 
-        /// <summary>Fast short sliders, kicksliders, buzz sliders.</summary>
+        /// <summary>Kicksliders, buzz sliders and extreme slider velocity changes.</summary>
         [Description("Sliders")]
-        Sliders,
+        Sliders = 7,
 
-        /// <summary>Low approach rate with many objects on screen.</summary>
+        /// <summary>Hard to read because of a low approach rate: many objects on screen at once.</summary>
         [Description("Low AR")]
-        LowAr,
-
-        /// <summary>High approach rate.</summary>
-        [Description("High AR")]
-        HighAr,
-
-        /// <summary>Very long streams.</summary>
-        [Description("Stamina")]
-        Stamina,
+        LowAr = 8,
 
         /// <summary>Overlaps and pile-ups: telling circles apart (the reading skill, not tied to aim or approach rate).</summary>
         [Description("Reading (overlaps)")]
-        Reading,
+        Reading = 11,
 
-        /// <summary>Parts that mix jumps and streams.</summary>
-        [Description("Jumps + streams")]
-        JumpsStreams,
-
-        /// <summary>Parts that mix flow aim and streams.</summary>
-        [Description("Flow + streams")]
-        FlowStreams,
-
-        /// <summary>Parts that mix tech and fast sliders.</summary>
-        [Description("Tech + sliders")]
-        TechSliders,
+        /// <summary>Very short chains (2 to 8 notes) at stream speed, one after the other.</summary>
+        [Description("Bursts")]
+        Bursts = 15,
     }
 }

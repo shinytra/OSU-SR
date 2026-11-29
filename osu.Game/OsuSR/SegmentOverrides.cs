@@ -224,9 +224,11 @@ namespace osu.Game.OsuSR
             return basis with
             {
                 Skillset = skillset,
-                // A combined skillset is made of its two parts, which the session checks against what the player picked.
-                Labels = SkillsetCombinations.ComponentsOf(skillset) is { } c ? new[] { c.First, c.Second } : new[] { skillset },
+                // The player says what the section is: that is its only label, and what it is found for in a combo (no shares, no stars per skillset).
+                Labels = new[] { skillset },
                 LabelStars = null,
+                Shares = new Dictionary<Skillset, double>(),
+                Mixed = false,
                 Purity = 1,
                 StartTime = Math.Max(0, firstObjectTime - leadIn),
                 FirstObjectTime = firstObjectTime,
@@ -240,8 +242,6 @@ namespace osu.Game.OsuSR
         /// <summary>A section made from scratch (for <see cref="Add"/>): the star rating and object count are the caller's to work out.</summary>
         public static MapSegment CreateManual(Skillset skillset, double firstObjectTime, double endTime, double starRating, int objectCount)
         {
-            var labels = SkillsetCombinations.ComponentsOf(skillset) is { } c ? new[] { c.First, c.Second } : new[] { skillset };
-
             return new MapSegment
             {
                 Skillset = skillset,
@@ -251,7 +251,7 @@ namespace osu.Game.OsuSR
                 ObjectCount = objectCount,
                 StarRating = starRating,
                 Scores = new Dictionary<Skillset, double> { [skillset] = 1 },
-                Labels = labels,
+                Labels = new[] { skillset },
             };
         }
 
@@ -310,6 +310,10 @@ namespace osu.Game.OsuSR
 
                 if (loaded == null)
                     return;
+
+                // (Skillsets that were removed are read as what replaces them, see SkillsetJsonConverter: a label may then appear twice.)
+                foreach (var item in loaded.Values.SelectMany(l => l).Where(o => o.Segment != null))
+                    item.Segment = item.Segment! with { Labels = item.Segment.Labels.Distinct().ToArray() };
 
                 foreach (var entry in loaded.Where(e => e.Value.Count > 0))
                     maps[entry.Key] = entry.Value;

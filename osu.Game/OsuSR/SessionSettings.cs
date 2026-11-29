@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Newtonsoft.Json;
+using Newtonsoft.Json.Converters;
 using osu.Framework.Logging;
 using osu.Framework.Platform;
 using osu.Game.Online.API;
@@ -12,7 +13,7 @@ using osu.Game.Online.API;
 namespace osu.Game.OsuSR
 {
     /// <summary>
-    /// The setup of a training session (skillsets, star range, mods, series options...), kept in <c>osu-sr/session-settings.json</c>
+    /// The setup of a training session (skillsets and how they mix, star range, mods, series options...), kept in <c>osu-sr/session-settings.json</c>
     /// so the next session, and the next time the game starts, begins with the same.
     /// </summary>
     public class SessionSettings
@@ -32,7 +33,51 @@ namespace osu.Game.OsuSR
         public bool AdaptiveDifficulty { get; set; }
         public int SeriesLength { get; set; } = 5;
 
-        public IEnumerable<Skillset> ParsedSkillsets => Skillsets.Select(s => (Ok: Enum.TryParse<Skillset>(s, out var parsed), Skillset: parsed)).Where(p => p.Ok).Select(p => p.Skillset);
+        /// <summary>With several skillsets: alternate between them, or play parts that hold all of them (see <see cref="SkillsetMixMode"/>).</summary>
+        [JsonConverter(typeof(StringEnumConverter))]
+        public SkillsetMixMode MixMode { get; set; } = SkillsetMixMode.Alternate;
+
+        /// <summary>Streams are played as long segments (endurance, 20 to 30 s), instead of the usual ones.</summary>
+        public bool LongStreams { get; set; }
+
+        /// <summary>The skillsets, without the names that are not (or no longer) skillsets.</summary>
+        public IEnumerable<Skillset> ParsedSkillsets => Skillsets.Select(s => (Ok: Enum.TryParse<Skillset>(s, out var parsed) && Enum.IsDefined(parsed), Skillset: parsed))
+                                                                 .Where(p => p.Ok)
+                                                                 .Select(p => p.Skillset)
+                                                                 .Distinct();
+
+        /// <summary>
+        /// Replaces removed skillsets by what became of them (see <see cref="SkillsetMigration"/>): stamina becomes streams with the long option,
+        /// a mixed skillset becomes a combo of its parts, flow aim becomes spaced streams, high AR is dropped.
+        /// </summary>
+        public void Migrate()
+        {
+            var migrated = new List<string>();
+            bool onlyMixed = Skillsets.Count > 0 && Skillsets.All(n => SkillsetMigration.WasMixed(n));
+
+            foreach (string name in Skillsets)
+            {
+                if (Enum.TryParse<Skillset>(name, out var current) && Enum.IsDefined(current))
+                {
+                    migrated.Add(current.ToString());
+                    continue;
+                }
+
+                if (SkillsetMigration.ReplacementsOf(name) is not { } replacements)
+                    continue;
+
+                migrated.AddRange(replacements.Select(r => r.ToString()));
+
+                if (name == "Stamina")
+                    LongStreams = true;
+
+                // Only when every pick was a mixed skillset: otherwise "Jumps + Flow+streams" would become a combo of three, which almost never exists.
+                if (onlyMixed)
+                    MixMode = SkillsetMixMode.Combo;
+            }
+
+            Skillsets = migrated.Distinct().ToList();
+        }
 
         public static SessionSettings Load(Storage storage)
         {
@@ -46,7 +91,9 @@ namespace osu.Game.OsuSR
                 using var stream = storage.GetStream(file);
                 using var reader = new System.IO.StreamReader(stream);
                 // Replace, not add to, the lists that have a default: otherwise the default skillset (Jumps) would come back every time the settings are loaded.
-                return JsonConvert.DeserializeObject<SessionSettings>(reader.ReadToEnd(), new JsonSerializerSettings { ObjectCreationHandling = ObjectCreationHandling.Replace }) ?? new SessionSettings();
+                var settings = JsonConvert.DeserializeObject<SessionSettings>(reader.ReadToEnd(), new JsonSerializerSettings { ObjectCreationHandling = ObjectCreationHandling.Replace }) ?? new SessionSettings();
+                settings.Migrate();
+                return settings;
             }
             catch (Exception ex)
             {

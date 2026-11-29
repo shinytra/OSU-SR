@@ -484,7 +484,11 @@ namespace osu.Game.OsuSR.Screens
                 OsuTextBox startBox, endBox;
 
                 string state = entry.IsExcluded ? "EXCLUE" : entry.IsModified ? (entry.Auto == null ? "ajoutée" : "corrigée") : "détectée";
-                string details = $"{shown.StarRating:N2}★ · {shown.ObjectCount} notes · {(shown.EndTime - shown.FirstObjectTime) / 1000:N1} s"
+                // OSU SR: stars on the common scale (the skillset coefficients applied), what the part is made of, and whether it is a long or a combo-only part.
+                string details = $"{screen.finder.Weights.AdjustedStars(shown):N2}★ · {shown.ObjectCount} notes · {(shown.EndTime - shown.FirstObjectTime) / 1000:N1} s"
+                                 + (shown.Labels.Count > 0 ? $" · {string.Join(" + ", shown.Labels.Select(l => l.GetDescription()))}" : string.Empty)
+                                 + (shown.Long ? " · long" : string.Empty)
+                                 + (shown.Mixed ? " · combo seulement" : string.Empty)
                                  + (entry.Auto != null && entry.IsModified ? $" · détecté : {entry.Auto.Skillset.GetDescription()} {entry.Auto.FirstObjectTime / 1000:N1}-{entry.Auto.EndTime / 1000:N1} s" : string.Empty)
                                  + (entry.Auto != null && !entry.IsModified ? $" · pureté {entry.Auto.Purity:P0}" : string.Empty);
 

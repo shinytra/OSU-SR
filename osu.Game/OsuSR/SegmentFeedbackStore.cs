@@ -145,7 +145,8 @@ namespace osu.Game.OsuSR
 
                         foreach (var (name, value) in saved)
                         {
-                            if (Enum.TryParse(name, out Skillset skillset))
+                            // Removed skillsets' adjustments are left out.
+                            if (Enum.TryParse(name, out Skillset skillset) && Enum.IsDefined(skillset))
                                 adjustments[skillset] = Math.Clamp(value, 0, MAXIMUM_ADJUSTMENT);
                         }
                     }

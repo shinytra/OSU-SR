@@ -35,14 +35,22 @@ namespace osu.Game.Rulesets.Osu.OsuSR
     /// A segment then scores, for a skillset, the difficulty of its matching notes per second (from the lazer evaluator that fits the skillset),
     /// times its purity: the share of its notes that match. Segments that aren't pure enough are skipped,
     /// so a very hard mixed part doesn't win every skillset.
+    /// Besides those, streams have long segments (the "long" option) and every skillset has mixed segments, for the combo mode
+    /// (see <see cref="MapSegment.Long"/>, <see cref="MapSegment.Mixed"/>).
     /// </remarks>
     public class SkillsetSegmentFinder : ISkillsetSegmentFinder
     {
         /// <summary>Candidate lengths (ms) of a segment's hit object window. The best scoring one wins.</summary>
         public IReadOnlyList<double> SegmentLengths { get; init; } = new[] { 10_000.0, 15_000, 20_000 };
 
-        /// <summary>Candidate lengths (ms) for <see cref="Skillset.Stamina"/>, which needs longer segments.</summary>
-        public IReadOnlyList<double> StaminaSegmentLengths { get; init; } = new[] { 20_000.0, 30_000 };
+        /// <summary>Candidate lengths (ms) of the long streams segments (the endurance option of <see cref="Skillset.Streams"/>).</summary>
+        public IReadOnlyList<double> LongSegmentLengths { get; init; } = new[] { 20_000.0, 30_000 };
+
+        /// <summary>Minimum share of a long streams segment's notes that are in streams of <see cref="PatternClassifier.DEATHSTREAM_LENGTH"/>+ notes.</summary>
+        public const double LONG_MINIMUM_PURITY = 0.65;
+
+        /// <summary>How many mixed segments (for the combo mode) are kept per skillset and map, on top of the regular ones.</summary>
+        public int MaximumMixedSegments { get; init; } = 2;
 
         /// <summary>How long (ms) playback starts before the first object of a segment.</summary>
         public double LeadIn { get; init; } = 2_000;
@@ -73,20 +81,17 @@ namespace osu.Game.Rulesets.Osu.OsuSR
         public static double DefaultMinimumPurity(Skillset skillset) => skillset switch
         {
             Skillset.Jumps => 0.6,
-            Skillset.FlowAim => 0.5,
             Skillset.Streams => 0.65,
             Skillset.SpacedStreams => 0.55,
-            Skillset.Alt => 0.45,
+            // Bursts come with the notes between them (1/2, 1/1): half of a part in bursts is a burst part.
+            Skillset.Bursts => 0.45,
+            Skillset.Alt => 0.5,
             Skillset.FingerControl => 0.35,
-            Skillset.Tech => 0.35,
-            Skillset.Sliders => 0.3,
+            // Tech and sliders are a few special notes among regular ones.
+            Skillset.Tech => 0.3,
+            Skillset.Sliders => 0.25,
             Skillset.LowAr => 0.7,
-            Skillset.HighAr => 0.8,
-            Skillset.Stamina => 0.65,
             Skillset.Reading => 0.3,
-            Skillset.JumpsStreams => 0.75,
-            Skillset.FlowStreams => 0.75,
-            Skillset.TechSliders => 0.55,
             _ => throw new ArgumentOutOfRangeException(nameof(skillset), skillset, null),
         };
 
@@ -94,36 +99,24 @@ namespace osu.Game.Rulesets.Osu.OsuSR
         public static NotePattern PatternsFor(Skillset skillset) => skillset switch
         {
             Skillset.Jumps => NotePattern.Jump,
-            Skillset.FlowAim => NotePattern.FlowAim,
+            // Spaced stream notes are stream notes too.
             Skillset.Streams => NotePattern.Stream,
             Skillset.SpacedStreams => NotePattern.SpacedStream,
+            Skillset.Bursts => NotePattern.Burst,
             Skillset.Alt => NotePattern.Alt,
             Skillset.FingerControl => NotePattern.FingerControl,
             Skillset.Tech => NotePattern.Tech,
-            Skillset.Sliders => NotePattern.FastSlider,
+            Skillset.Sliders => NotePattern.SpecialSlider,
             Skillset.LowAr => NotePattern.LowAr,
-            Skillset.HighAr => NotePattern.HighAr,
-            Skillset.Stamina => NotePattern.Deathstream,
             Skillset.Reading => NotePattern.Overlap,
-            Skillset.JumpsStreams => NotePattern.Jump | NotePattern.Stream,
-            Skillset.FlowStreams => NotePattern.FlowAim | NotePattern.Stream,
-            Skillset.TechSliders => NotePattern.Tech | NotePattern.FastSlider,
             _ => throw new ArgumentOutOfRangeException(nameof(skillset), skillset, null),
         };
 
         /// <summary>Share of a segment's notes a skillset needs to count as one of the segment's labels (see <see cref="MapSegment.Labels"/>).</summary>
         public double SignificantShare { get; init; } = 0.25;
 
-        /// <summary>Minimum share of a mixed segment's notes that each of its two parts must have, so a mixed segment really has both.</summary>
-        public const double MINIMUM_COMPONENT_PURITY = 0.3;
-
-        /// <summary>
-        /// The two skillsets that a mixed skillset combines, or null for a regular skillset.
-        /// </summary>
-        public static (Skillset First, Skillset Second)? ComponentsOf(Skillset skillset) => SkillsetCombinations.ComponentsOf(skillset);
-
         IReadOnlyList<MapSegment> ISkillsetSegmentFinder.FindSegments(IWorkingBeatmap beatmap, Skillset skillset, int maxSegments, CancellationToken cancellationToken)
-            => FindSegments(beatmap, skillset, maxSegments, null, cancellationToken);
+            => FindAllSegments(Analyse(beatmap, null, cancellationToken), skillset, maxSegments);
 
         public IReadOnlyDictionary<Skillset, IReadOnlyList<MapSegment>> FindSegments(IWorkingBeatmap beatmap, IEnumerable<Skillset> skillsets, int maxSegments,
                                                                                      CancellationToken cancellationToken = default)
@@ -131,7 +124,7 @@ namespace osu.Game.Rulesets.Osu.OsuSR
             var profile = Analyse(beatmap, null, cancellationToken);
 
             return skillsets.Distinct()
-                            .Select(s => (Skillset: s, Segments: FindSegments(profile, s, maxSegments)))
+                            .Select(s => (Skillset: s, Segments: FindAllSegments(profile, s, maxSegments)))
                             .Where(r => r.Segments.Count > 0)
                             .ToDictionary(r => r.Skillset, r => r.Segments);
         }
@@ -154,7 +147,10 @@ namespace osu.Game.Rulesets.Osu.OsuSR
         public IReadOnlyList<Mod> Mods { get; set; } = Array.Empty<Mod>();
 
         /// <summary>A label counts if its weighted stars are at least this share of the hardest label's (6★ next to 8★ is 0.75: it doesn't count).</summary>
-        public const double LABEL_STAR_RATIO = 0.85;
+        public const double LABEL_STAR_RATIO = SkillsetCombinations.LABEL_STAR_RATIO;
+
+        /// <summary>The skillsets that describe how a part is read rather than its notes: never labels, but rated for the combo mode when they have a combo's share.</summary>
+        private static readonly Skillset[] reading_skillsets = { Skillset.Reading, Skillset.LowAr };
 
         public IReadOnlyList<MapSegment> RefineSegments(IWorkingBeatmap beatmap, IReadOnlyList<MapSegment> segments, CancellationToken cancellationToken = default)
         {
@@ -168,7 +164,7 @@ namespace osu.Game.Rulesets.Osu.OsuSR
                                                                                             CancellationToken cancellationToken = default)
         {
             var profile = Analyse(beatmap, null, cancellationToken);
-            var found = skillsets.Distinct().ToDictionary(s => s, s => FindSegments(profile, s, maxSegments));
+            var found = skillsets.Distinct().ToDictionary(s => s, s => FindAllSegments(profile, s, maxSegments));
             var all = found.Values.SelectMany(l => l).ToList();
             var refined = all.Count == 0 ? all : refineSegments(profile, beatmap, all, cancellationToken);
 
@@ -224,6 +220,9 @@ namespace osu.Game.Rulesets.Osu.OsuSR
 
                 var candidates = SkillsetCombinations.LABEL_SKILLSETS.Where(l => sums[l].Purity(first, last) >= SignificantShare).ToList();
 
+                // Reading skillsets are rated too when a combo could use them (tech + reading...), but they never become labels.
+                var rated = candidates.Concat(reading_skillsets.Where(r => sums[r].Purity(first, last) >= SkillsetCombinations.COMBO_MIN_SHARE)).ToList();
+
                 HashSet<double> timesOf(IEnumerable<Skillset> skillsets)
                 {
                     var patterns = skillsets.Aggregate(NotePattern.None, (all, s) => all | PatternsFor(s));
@@ -239,22 +238,33 @@ namespace osu.Game.Rulesets.Osu.OsuSR
                 }
 
                 // One real skillset (or none): the part as it is.
-                if (candidates.Count <= 1)
+                if (rated.Count <= 1)
                 {
                     double whole = stars(null);
                     return segment with
                     {
                         Labels = candidates,
-                        LabelStars = candidates.ToDictionary(l => l, l => whole * Weights[l]),
+                        LabelStars = rated.ToDictionary(l => l, l => Weights.Adjust(l, whole)),
                         StarRating = whole,
                     };
                 }
 
                 // Several: how hard is each one alone, compared with the others (weighted, since lazer undervalues some skills)?
-                var rawStars = candidates.ToDictionary(l => l, l => stars(timesOf(new[] { l })));
-                var weighted = candidates.ToDictionary(l => l, l => rawStars[l] * Weights[l]);
-                double hardest = weighted.Values.Max();
-                var retained = candidates.Where(l => weighted[l] >= hardest * LABEL_STAR_RATIO).ToList();
+                // A skillset that has (almost) all of the notes is the part as it is.
+                double? wholeStars = null;
+                var rawStars = rated.ToDictionary(l => l, l => sums[l].Purity(first, last) >= 0.999 ? wholeStars ??= stars(null) : stars(timesOf(new[] { l })));
+                var weighted = Weights.Adjust(rawStars);
+                var retained = candidates.Count == 0 ? candidates : candidates.Where(l => weighted[l] >= candidates.Max(c => weighted[c]) * LABEL_STAR_RATIO).ToList();
+
+                if (retained.Count == 0)
+                {
+                    return segment with
+                    {
+                        Labels = retained,
+                        LabelStars = weighted,
+                        StarRating = wholeStars ?? stars(null),
+                    };
+                }
 
                 return segment with
                 {
@@ -363,22 +373,77 @@ namespace osu.Game.Rulesets.Osu.OsuSR
 
         /// <summary>
         /// Returns up to <paramref name="maxSegments"/> non-overlapping segments, hardest first, for the given skillset.
+        /// These are the regular segments: <see cref="FindAllSegments"/> adds the long and mixed ones.
         /// </summary>
         public IReadOnlyList<MapSegment> FindSegments(SkillsetProfile profile, Skillset skillset, int maxSegments = 3)
         {
-            var objects = profile.Objects;
-
-            if (objects.Count == 0 || maxSegments <= 0)
+            if (profile.Objects.Count == 0 || maxSegments <= 0)
                 return Array.Empty<MapSegment>();
 
             var sums = sumsOf(profile);
             var own = sums[skillset];
-            var components = ComponentsOf(skillset);
-            var partA = components is { } pair ? sums[pair.First] : null;
-            var partB = components is { } other ? sums[other.Second] : null;
             double minimumPurity = minimumPurityFor(skillset);
-            var lengths = skillset == Skillset.Stamina ? StaminaSegmentLengths : SegmentLengths;
 
+            return search(profile, skillset, own, SegmentLengths, maxSegments, (first, last) => own.Purity(first, last) >= minimumPurity, own.Purity, false, false);
+        }
+
+        /// <summary>
+        /// Long streams segments (20 to 30 s mostly in streams of <see cref="PatternClassifier.DEATHSTREAM_LENGTH"/>+ notes), hardest first:
+        /// what the "long" option of <see cref="Skillset.Streams"/> plays (it used to be the stamina skillset).
+        /// </summary>
+        public IReadOnlyList<MapSegment> FindLongSegments(SkillsetProfile profile, int maxSegments = 3)
+        {
+            if (profile.Objects.Count == 0 || maxSegments <= 0)
+                return Array.Empty<MapSegment>();
+
+            var own = longSumsOf(profile);
+            double minimumPurity = longMinimumPurity;
+
+            return search(profile, Skillset.Streams, own, LongSegmentLengths, maxSegments, (first, last) => own.Purity(first, last) >= minimumPurity, own.Purity, true, false);
+        }
+
+        /// <summary>
+        /// Mixed segments for the combo mode, hardest first: windows where the skillset has at least <see cref="SkillsetCombinations.COMBO_MIN_SHARE"/> of the notes
+        /// but not enough for a regular segment, and another skillset (not of its family) has a combo's share too.
+        /// Whether they fit a given combo is decided when picking (<see cref="SkillsetCombinations.IsComboMatch"/>), from their shares and stars.
+        /// </summary>
+        public IReadOnlyList<MapSegment> FindMixedSegments(SkillsetProfile profile, Skillset skillset, int maxSegments = 2)
+        {
+            if (profile.Objects.Count == 0 || maxSegments <= 0)
+                return Array.Empty<MapSegment>();
+
+            var sums = sumsOf(profile);
+            var own = sums[skillset];
+            double minimumPurity = minimumPurityFor(skillset);
+            var family = SkillsetCombinations.FamilyOf(skillset).ToHashSet();
+            var partners = sums.Where(p => !family.Contains(p.Key)).Select(p => p.Value).ToArray();
+
+            bool mixed(int first, int last)
+            {
+                double share = own.Purity(first, last);
+                return share >= SkillsetCombinations.COMBO_MIN_SHARE && share < minimumPurity && partners.Any(p => p.Purity(first, last) >= SkillsetCombinations.COMBO_MIN_SHARE);
+            }
+
+            return search(profile, skillset, own, SegmentLengths, maxSegments, mixed, own.Purity, false, true);
+        }
+
+        /// <summary>The regular segments of a skillset, then its long ones (streams only), then its mixed ones (see <see cref="MapSegment.Long"/>, <see cref="MapSegment.Mixed"/>).</summary>
+        public IReadOnlyList<MapSegment> FindAllSegments(SkillsetProfile profile, Skillset skillset, int maxSegments = 3)
+        {
+            var all = FindSegments(profile, skillset, maxSegments).ToList();
+
+            if (skillset == Skillset.Streams)
+                all.AddRange(FindLongSegments(profile, maxSegments));
+
+            all.AddRange(FindMixedSegments(profile, skillset, Math.Min(maxSegments, MaximumMixedSegments)));
+            return all;
+        }
+
+        private IReadOnlyList<MapSegment> search(SkillsetProfile profile, Skillset skillset, SkillsetSums own, IReadOnlyList<double> lengths, int maxSegments,
+                                                 Func<int, int, bool> accepts, Func<int, int, double> purityOf, bool isLong, bool isMixed)
+        {
+            var objects = profile.Objects;
+            var sums = sumsOf(profile);
             var candidates = new List<(int First, int Last, double Length, double Score)>();
 
             foreach (double length in lengths)
@@ -392,11 +457,7 @@ namespace osu.Game.Rulesets.Osu.OsuSR
                     while (last + 1 < objects.Count && objects[last + 1].StartTime - objects[first].StartTime <= length)
                         last++;
 
-                    if (own.Matching(first, last) < MinimumMatchingObjects || own.Purity(first, last) < minimumPurity)
-                        continue;
-
-                    // A mixed segment needs a real share of both of its parts.
-                    if (partA != null && partB != null && (partA.Purity(first, last) < MINIMUM_COMPONENT_PURITY || partB.Purity(first, last) < MINIMUM_COMPONENT_PURITY))
+                    if (own.Matching(first, last) < MinimumMatchingObjects || !accepts(first, last))
                         continue;
 
                     // Slightly favour longer windows, so a long pure part isn't cut into its densest 10 seconds.
@@ -426,7 +487,7 @@ namespace osu.Game.Rulesets.Osu.OsuSR
             {
                 var scores = sums.ToDictionary(p => p.Key, p => p.Value.Score(first, last, length));
                 scores[skillset] = score;
-                double purity = own.Purity(first, last);
+                double purity = purityOf(first, last);
 
                 if (SnapToBars && profile.Beatmap != null)
                     (first, last) = snapToBars(profile, first, last);
@@ -441,6 +502,9 @@ namespace osu.Game.Rulesets.Osu.OsuSR
                     Scores = scores,
                     Purity = purity,
                     Labels = labelsOf(sums, first, last),
+                    Shares = sharesOf(sums, first, last),
+                    Long = isLong,
+                    Mixed = isMixed,
                 };
             }
         }
@@ -449,14 +513,27 @@ namespace osu.Game.Rulesets.Osu.OsuSR
         // (finding the parts of every skillset used to make them again, for every skillset, each time).
         private static readonly ConditionalWeakTable<SkillsetProfile, Dictionary<Skillset, SkillsetSums>> sums_cache = new ConditionalWeakTable<SkillsetProfile, Dictionary<Skillset, SkillsetSums>>();
 
+        private static readonly ConditionalWeakTable<SkillsetProfile, SkillsetSums> long_sums_cache = new ConditionalWeakTable<SkillsetProfile, SkillsetSums>();
+
         private static Dictionary<Skillset, SkillsetSums> sumsOf(SkillsetProfile profile)
-            => sums_cache.GetValue(profile, p => Enum.GetValues<Skillset>().ToDictionary(s => s, s => new SkillsetSums(p, s)));
+            => sums_cache.GetValue(profile, p => Enum.GetValues<Skillset>().ToDictionary(s => s, s => new SkillsetSums(p, PatternsFor(s), p.Difficulties[s])));
+
+        /// <summary>Long streams: the deathstream notes, rated like streams.</summary>
+        private static SkillsetSums longSumsOf(SkillsetProfile profile)
+            => long_sums_cache.GetValue(profile, p => new SkillsetSums(p, NotePattern.Deathstream, p.Difficulties[Skillset.Streams]));
 
         private IReadOnlyList<Skillset> labelsOf(IReadOnlyDictionary<Skillset, SkillsetSums> sums, int first, int last)
             => SkillsetCombinations.LABEL_SKILLSETS.Where(s => sums[s].Purity(first, last) >= SignificantShare).ToArray();
 
+        private static IReadOnlyDictionary<Skillset, double> sharesOf(IReadOnlyDictionary<Skillset, SkillsetSums> sums, int first, int last)
+            => sums.ToDictionary(p => p.Key, p => Math.Round(p.Value.Purity(first, last), 4));
+
         private double minimumPurityFor(Skillset skillset)
             => MinimumPurity ?? Math.Min(MAXIMUM_PURITY, DefaultMinimumPurity(skillset) + PurityAdjustments.GetValueOrDefault(skillset));
+
+        /// <summary>Long streams segments are as strict as streams' "wrongly classified" reports make them.</summary>
+        private double longMinimumPurity
+            => MinimumPurity ?? Math.Min(MAXIMUM_PURITY, LONG_MINIMUM_PURITY + PurityAdjustments.GetValueOrDefault(Skillset.Streams));
 
         /// <summary>A gap between two objects at least this long (ms) is a break: a pre-drop or post-drop doesn't run through it.</summary>
         public const double BREAK_GAP = 3_000;
@@ -473,20 +550,24 @@ namespace osu.Game.Rulesets.Osu.OsuSR
                 return segment;
 
             var sums = sumsOf(profile);
-            var own = sums[segment.Skillset];
-            var components = ComponentsOf(segment.Skillset);
-            var partA = components is { } pair ? sums[pair.First] : null;
-            var partB = components is { } other ? sums[other.Second] : null;
-            double minimumPurity = minimumPurityFor(segment.Skillset);
+            var own = segment.Long ? longSumsOf(profile) : sums[segment.Skillset];
+
+            // A mixed segment only needs a combo's share of its skillset (it is below a regular segment's purity by definition).
+            double minimumPurity = segment.Long ? longMinimumPurity
+                : segment.Mixed ? SkillsetCombinations.COMBO_MIN_SHARE
+                : minimumPurityFor(segment.Skillset);
 
             // The skillsets that can't become a real part of the segment: extending must not add a skillset the player may not have picked.
             var foreign = SkillsetCombinations.LABEL_SKILLSETS.Where(l => !segment.Labels.Contains(l) && sums[l].Purity(first, last) < SignificantShare).ToList();
+
+            // What a combo needs must stay: every label of a mixed segment keeps a real share.
+            var kept = segment.Mixed ? segment.Labels.Where(l => sums[l].Purity(first, last) >= SignificantShare).ToList() : new List<Skillset>();
 
             // The whole part that is played must still be mostly the skillset, not only its drop: extending stops where it would stop being so.
             bool pureEnough(int from, int to)
                 => own.Purity(from, to) >= minimumPurity
                    && foreign.All(l => sums[l].Purity(from, to) < SignificantShare)
-                   && (partA == null || partB == null || (partA.Purity(from, to) >= MINIMUM_COMPONENT_PURITY && partB.Purity(from, to) >= MINIMUM_COMPONENT_PURITY));
+                   && kept.All(l => sums[l].Purity(from, to) >= SignificantShare);
 
             while (first > 0 && canJoin(objects[first - 1], objects[first]) && segment.FirstObjectTime - objects[first - 1].StartTime <= preDrop && pureEnough(first - 1, last))
                 first--;
@@ -518,11 +599,11 @@ namespace osu.Game.Rulesets.Osu.OsuSR
                 ObjectCount = last - first + 1,
                 Purity = own.Purity(first, last),
                 Labels = SkillsetCombinations.LABEL_SKILLSETS.Where(l => sums[l].Purity(first, last) >= SignificantShare).ToArray(),
+                Shares = sharesOf(sums, first, last),
             };
 
             static bool canJoin(HitObject before, HitObject after) => after.StartTime - before.GetEndTime() < BREAK_GAP;
         }
-
         private static double barLine(IBeatmap beatmap, double time, bool next)
         {
             var timingPoint = beatmap.ControlPointInfo.TimingPointAt(time);
@@ -673,11 +754,9 @@ namespace osu.Game.Rulesets.Osu.OsuSR
             private readonly int[] matching;
             private readonly IReadOnlyList<HitObject> objects;
 
-            public SkillsetSums(SkillsetProfile profile, Skillset skillset)
+            public SkillsetSums(SkillsetProfile profile, NotePattern patterns, IReadOnlyList<double> values)
             {
                 objects = profile.Objects;
-                var patterns = PatternsFor(skillset);
-                var values = profile.Difficulties[skillset];
 
                 difficulty = new double[objects.Count + 1];
                 matching = new int[objects.Count + 1];
@@ -727,8 +806,6 @@ namespace osu.Game.Rulesets.Osu.OsuSR
                 return skills.Append(recorder).ToArray();
             }
 
-            private static IReadOnlyList<double> average(IReadOnlyList<double> a, IReadOnlyList<double> b) => a.Select((v, i) => (v + b[i]) / 2).ToArray();
-
             public SkillsetProfile CreateProfile()
             {
                 var objects = recorder.Objects;
@@ -746,23 +823,23 @@ namespace osu.Game.Rulesets.Osu.OsuSR
 
                 var notes = PatternClassifier.Classify(playableBeatmap, objects);
 
+                var snapOrFlow = recorder.Snap.Select((snap, i) => Math.Max(snap, recorder.Flow[i])).ToArray();
+
                 return new SkillsetProfile(objects.Select(o => o.BaseObject).ToArray(), new Dictionary<Skillset, IReadOnlyList<double>>
                 {
-                    [Skillset.Jumps] = recorder.Snap,
-                    [Skillset.FlowAim] = recorder.Flow,
+                    // Jumps are snaps, and wide moves at any angle when slow: the harder of the two evaluators.
+                    [Skillset.Jumps] = snapOrFlow,
                     [Skillset.Streams] = speed,
                     [Skillset.SpacedStreams] = recorder.Agility,
-                    [Skillset.Alt] = speed,
+                    [Skillset.Bursts] = speed,
+                    // Alt is tapping, and flowing aim at that speed.
+                    [Skillset.Alt] = speed.Select((s, i) => s + recorder.Flow[i]).ToArray(),
                     [Skillset.FingerControl] = speed.Select((s, i) => s * recorder.Rhythm[i]).ToArray(),
                     [Skillset.Tech] = aim.Select((a, i) => a * recorder.Rhythm[i]).ToArray(),
                     [Skillset.Sliders] = aim.Select((a, i) => Math.Max(0, a - aimNoSliders[i])).ToArray(),
+                    // Low AR is chosen by how hard it is to read, not by how hard its notes are.
                     [Skillset.LowAr] = reading,
-                    [Skillset.HighAr] = aim.Select((a, i) => a + speed[i]).ToArray(),
-                    [Skillset.Stamina] = speed,
                     [Skillset.Reading] = reading,
-                    [Skillset.JumpsStreams] = average(recorder.Snap, speed),
-                    [Skillset.FlowStreams] = average(recorder.Flow, speed),
-                    [Skillset.TechSliders] = average(aim.Select((a, i) => a * recorder.Rhythm[i]).ToArray(), aim.Select((a, i) => Math.Max(0, a - aimNoSliders[i])).ToArray()),
                 }, notes, playableBeatmap);
             }
         }

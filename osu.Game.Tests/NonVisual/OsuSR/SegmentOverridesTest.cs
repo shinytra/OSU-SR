@@ -76,11 +76,11 @@ namespace osu.Game.Tests.NonVisual.OsuSR
             Assert.That(overrides.Apply("map", Skillset.Jumps, new[] { auto }), Has.Count.EqualTo(1));
             Assert.That(overrides.HasOverrides("map"), Is.False);
 
-            overrides.Add("map", SegmentOverrides.CreateManual(Skillset.JumpsStreams, 30000, 40000, 5.5, 60));
+            overrides.Add("map", SegmentOverrides.CreateManual(Skillset.Tech, 30000, 40000, 5.5, 60));
             var entries = overrides.Describe("map", new[] { auto });
             Assert.That(entries, Has.Count.EqualTo(2));
             Assert.That(entries[1].Auto, Is.Null);
-            Assert.That(entries[1].Effective!.Labels, Is.EqualTo(new[] { Skillset.Jumps, Skillset.Streams }));
+            Assert.That(entries[1].Effective!.Labels, Is.EqualTo(new[] { Skillset.Tech }));
 
             // Excluding a section that only the player added deletes it.
             overrides.Exclude("map", entries[1]);

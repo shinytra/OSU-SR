@@ -18,7 +18,8 @@ namespace osu.Game.OsuSR
     public class SegmentCache
     {
         /// <summary>Changes whenever the detection changes, which makes everything saved before it obsolete.</summary>
-        public const int VERSION = 5;
+        /// <remarks>6: new skillset list (no flow aim, high AR, stamina or mixed skillsets; bursts apart from alt), long and mixed segments, shares per skillset.</remarks>
+        public const int VERSION = 6;
 
         private const string directory = "osu-sr";
         private const string cache_file = "segment-cache.json";
@@ -151,16 +152,26 @@ namespace osu.Game.OsuSR
                     return;
 
                 using var stream = storage.GetStream(cache_file);
-                var loaded = JsonSerializer.Deserialize<Dictionary<string, MapSegment[]>>(stream);
+                using var document = JsonDocument.Parse(stream);
 
-                if (loaded == null)
+                if (document.RootElement.ValueKind != JsonValueKind.Object)
                     return;
 
-                // Entries of older versions are left behind, not carried over.
+                // Entries of older versions are left behind, not carried over (nor even read: they may hold skillsets that no longer exist).
                 string prefix = $"{VERSION}|";
 
-                foreach (var entry in loaded.Where(e => e.Key.StartsWith(prefix, StringComparison.Ordinal)))
-                    state.Entries[entry.Key] = entry.Value;
+                foreach (var entry in document.RootElement.EnumerateObject().Where(e => e.Name.StartsWith(prefix, StringComparison.Ordinal)))
+                {
+                    try
+                    {
+                        if (entry.Value.Deserialize<MapSegment[]>() is { } segments)
+                            state.Entries[entry.Name] = segments;
+                    }
+                    catch (JsonException)
+                    {
+                        // One unreadable entry only means that map is analysed again.
+                    }
+                }
             }
             catch (Exception ex)
             {

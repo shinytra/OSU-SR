@@ -1,0 +1,176 @@
+// Copyright (c) ppy Pty Ltd <contact@ppy.sh>. Licensed under the MIT Licence.
+// See the LICENCE file in the repository root for full licence text.
+
+using System.Collections.Generic;
+using System.IO;
+using NUnit.Framework;
+using osu.Framework.Testing;
+using osu.Game.OsuSR;
+
+namespace osu.Game.Tests.NonVisual.OsuSR
+{
+    [TestFixture]
+    public class SkillsetCombinationsTest
+    {
+        private static readonly SkillsetWeights weights = new SkillsetWeights();
+
+        /// <summary>A rated part with the given shares and raw stars per skillset (stars are weighted as the finder does).</summary>
+        private static MapSegment part(Skillset[] labels, Dictionary<Skillset, double> shares, Dictionary<Skillset, double> rawStars) => new MapSegment
+        {
+            Skillset = labels[0],
+            StartTime = 0,
+            FirstObjectTime = 2000,
+            EndTime = 12000,
+            ObjectCount = 60,
+            StarRating = 6,
+            Scores = new Dictionary<Skillset, double> { [labels[0]] = 1 },
+            Labels = labels,
+            Shares = shares,
+            LabelStars = weights.Adjust(rawStars),
+        };
+
+        [Test]
+        public void TestComboOfTwoSkillsetsAtTheSameLevel()
+        {
+            var segment = part(new[] { Skillset.Jumps, Skillset.Streams },
+                new Dictionary<Skillset, double> { [Skillset.Jumps] = 0.45, [Skillset.Streams] = 0.5 },
+                new Dictionary<Skillset, double> { [Skillset.Jumps] = 6.5, [Skillset.Streams] = 6.8 });
+
+            Assert.That(SkillsetCombinations.IsComboMatch(segment, new[] { Skillset.Jumps, Skillset.Streams }), Is.True);
+
+            // A skillset that the part doesn't have can't be part of its combo.
+            Assert.That(SkillsetCombinations.IsComboMatch(segment, new[] { Skillset.Jumps, Skillset.Streams, Skillset.Tech }), Is.False);
+
+            // A combo needs every picked skillset in every part, but a part may not have skillsets that are not picked either.
+            Assert.That(SkillsetCombinations.IsComboMatch(segment, new[] { Skillset.Jumps }), Is.False);
+        }
+
+        [Test]
+        public void TestComboNeedsARealShareOfEachSkillset()
+        {
+            var segment = part(new[] { Skillset.Jumps, Skillset.Streams },
+                new Dictionary<Skillset, double> { [Skillset.Jumps] = 0.75, [Skillset.Streams] = 0.26 },
+                new Dictionary<Skillset, double> { [Skillset.Jumps] = 6.5, [Skillset.Streams] = 6.8 });
+
+            Assert.That(SkillsetCombinations.IsComboMatch(segment, new[] { Skillset.Jumps, Skillset.Streams }), Is.False);
+        }
+
+        [Test]
+        public void TestIncoherentDifficultiesAreNoCombo()
+        {
+            // Alt at 5★ in a part of streams at 8★: a streams part with some alt, not an alt + streams combo.
+            var segment = part(new[] { Skillset.Streams, Skillset.Alt },
+                new Dictionary<Skillset, double> { [Skillset.Streams] = 0.55, [Skillset.Alt] = 0.4 },
+                new Dictionary<Skillset, double> { [Skillset.Streams] = 8, [Skillset.Alt] = 5 });
+
+            Assert.That(SkillsetCombinations.IsComboMatch(segment, new[] { Skillset.Streams, Skillset.Alt }), Is.False);
+        }
+
+        [Test]
+        public void TestCoherenceUsesTheSkillsetCoefficients()
+        {
+            var combo = new[] { Skillset.Tech, Skillset.Jumps };
+
+            // Tech at 6★ plays like jumps at 6.7★.
+            Assert.That(SkillsetCombinations.IsCoherent(weights.Adjust(new Dictionary<Skillset, double> { [Skillset.Tech] = 6, [Skillset.Jumps] = 6.7 }), combo), Is.True);
+
+            // 5.5★ of tech next to 6.7★ of jumps is too far apart in raw stars (0.82), but not once tech's coefficient is applied (6.2★).
+            var raw = new Dictionary<Skillset, double> { [Skillset.Tech] = 5.5, [Skillset.Jumps] = 6.7 };
+            Assert.That(SkillsetCombinations.IsCoherent(raw, combo), Is.False);
+            Assert.That(SkillsetCombinations.IsCoherent(weights.Adjust(raw), combo), Is.True);
+
+            // The coefficients don't make anything coherent: tech at 4.5★ is far below jumps at 6.7★.
+            Assert.That(SkillsetCombinations.IsCoherent(weights.Adjust(new Dictionary<Skillset, double> { [Skillset.Tech] = 4.5, [Skillset.Jumps] = 6.7 }), combo), Is.False);
+
+            Assert.That(weights.Adjust(Skillset.Tech, 6), Is.EqualTo(6.72).Within(0.01));
+        }
+
+        [Test]
+        public void TestHarderSkillsetThatIsNotPickedMakesItNoCombo()
+        {
+            // Alt + finger control at 5★ each, in a part whose jumps are 8★: it is a jumps part (and jumps are not picked).
+            var segment = part(new[] { Skillset.Alt, Skillset.FingerControl },
+                new Dictionary<Skillset, double> { [Skillset.Alt] = 0.5, [Skillset.FingerControl] = 0.4, [Skillset.Jumps] = 0.3 },
+                new Dictionary<Skillset, double> { [Skillset.Alt] = 5, [Skillset.FingerControl] = 5, [Skillset.Jumps] = 8 });
+
+            Assert.That(SkillsetCombinations.IsComboMatch(segment, new[] { Skillset.Alt, Skillset.FingerControl }), Is.False);
+
+            // Without the jumps, the same part is an alt + finger control combo.
+            var withoutJumps = part(new[] { Skillset.Alt, Skillset.FingerControl },
+                new Dictionary<Skillset, double> { [Skillset.Alt] = 0.5, [Skillset.FingerControl] = 0.4 },
+                new Dictionary<Skillset, double> { [Skillset.Alt] = 5, [Skillset.FingerControl] = 5.2 });
+
+            Assert.That(SkillsetCombinations.IsComboMatch(withoutJumps, new[] { Skillset.Alt, Skillset.FingerControl }), Is.True);
+        }
+
+        [Test]
+        public void TestReadingCanBePartOfACombo()
+        {
+            // Reading is never a label (it doesn't keep parts out), but it has its share and its stars for combos.
+            var segment = part(new[] { Skillset.Tech },
+                new Dictionary<Skillset, double> { [Skillset.Tech] = 0.4, [Skillset.Reading] = 0.5 },
+                new Dictionary<Skillset, double> { [Skillset.Tech] = 6, [Skillset.Reading] = 6.5 });
+
+            Assert.That(SkillsetCombinations.IsComboMatch(segment, new[] { Skillset.Tech, Skillset.Reading }), Is.True);
+        }
+
+        [Test]
+        public void TestStreamsIncludeSpacedStreams()
+        {
+            Assert.That(SkillsetCombinations.Allowed(new[] { Skillset.Streams }), Is.EquivalentTo(new[] { Skillset.Streams, Skillset.SpacedStreams }));
+            Assert.That(SkillsetCombinations.Allowed(new[] { Skillset.SpacedStreams }), Is.EquivalentTo(new[] { Skillset.Streams, Skillset.SpacedStreams }));
+            Assert.That(SkillsetCombinations.Allowed(new[] { Skillset.Jumps }), Is.EquivalentTo(new[] { Skillset.Jumps }));
+
+            // A jumps + spaced streams part is a jumps + streams combo.
+            var segment = part(new[] { Skillset.Jumps, Skillset.Streams, Skillset.SpacedStreams },
+                new Dictionary<Skillset, double> { [Skillset.Jumps] = 0.4, [Skillset.Streams] = 0.55, [Skillset.SpacedStreams] = 0.5 },
+                new Dictionary<Skillset, double> { [Skillset.Jumps] = 6.5, [Skillset.Streams] = 6.4, [Skillset.SpacedStreams] = 6.6 });
+
+            Assert.That(SkillsetCombinations.IsComboMatch(segment, new[] { Skillset.Jumps, Skillset.Streams }), Is.True);
+            Assert.That(SkillsetCombinations.IsComboMatch(segment, new[] { Skillset.Jumps, Skillset.SpacedStreams }), Is.True);
+        }
+
+        [Test]
+        public void TestPlayerSectionsAreJudgedByTheirLabel()
+        {
+            // A section the player added has no shares or stars per skillset: its skillset is all there is to it.
+            var manual = SegmentOverrides.CreateManual(Skillset.Tech, 1000, 9000, 6, 40);
+
+            Assert.That(SkillsetCombinations.IsComboMatch(manual, new[] { Skillset.Tech, Skillset.Jumps }), Is.False);
+            Assert.That(SkillsetCombinations.IsComboMatch(manual, new[] { Skillset.Tech }), Is.True);
+        }
+
+        [Test]
+        public void TestAdjustedStarsUseTheHardestLabel()
+        {
+            var segment = part(new[] { Skillset.Jumps, Skillset.Tech },
+                new Dictionary<Skillset, double> { [Skillset.Jumps] = 0.5, [Skillset.Tech] = 0.5 },
+                new Dictionary<Skillset, double> { [Skillset.Jumps] = 6, [Skillset.Tech] = 6 });
+
+            // Tech's weighted stars are the highest: the part is rated on tech's scale.
+            Assert.That(weights.AdjustedStars(segment), Is.EqualTo(6 * weights[Skillset.Tech]).Within(1e-9));
+            Assert.That(weights.AdjustedStars(segment with { StarRating = null }), Is.Null);
+            Assert.That(weights.AdjustedStars(segment with { Labels = new List<Skillset>(), Skillset = Skillset.Streams }), Is.EqualTo(6 * weights[Skillset.Streams]).Within(1e-9));
+        }
+
+        [Test]
+        public void TestCoefficientsFileIsBoundedAndIgnoresRemovedSkillsets()
+        {
+            using var storage = new TemporaryNativeStorage("osu-sr-coefficients");
+
+            using (var output = storage.GetStorageForDirectory("osu-sr").CreateFileSafely("skillset-coefficients.json"))
+            using (var writer = new StreamWriter(output))
+                writer.Write("{ \"Tech\": 1.5, \"Jumps\": 0.5, \"FlowAim\": 1.1, \"Stamina\": 1.0 }");
+
+            var loaded = SkillsetWeights.Load(storage);
+
+            Assert.That(loaded[Skillset.Tech], Is.EqualTo(SkillsetWeights.MAXIMUM));
+            Assert.That(loaded[Skillset.Jumps], Is.EqualTo(SkillsetWeights.MINIMUM));
+            Assert.That(loaded[Skillset.Streams], Is.EqualTo(SkillsetWeights.DEFAULTS[Skillset.Streams]));
+
+            // Every skillset has a default within the bounds.
+            foreach (var skillset in System.Enum.GetValues<Skillset>())
+                Assert.That(SkillsetWeights.DEFAULTS[skillset], Is.InRange(SkillsetWeights.MINIMUM, SkillsetWeights.MAXIMUM), skillset.ToString());
+        }
+    }
+}
