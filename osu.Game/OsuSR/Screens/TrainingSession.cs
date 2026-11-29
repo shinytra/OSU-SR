@@ -345,6 +345,7 @@ namespace osu.Game.OsuSR.Screens
                                             LabelText = "Inclure les maps sans statut en ligne (si tes maps ne sont pas reconnues ranked/loved)",
                                             Current = IncludeUnknownStatus,
                                         },
+                                        new OnlineStatusSection(), // OSU SR: ranked status of the local maps from the osu! API v2
                                         new SettingsCheckbox
                                         {
                                             LabelText = "Difficulté adaptative (selon ta précision)",
