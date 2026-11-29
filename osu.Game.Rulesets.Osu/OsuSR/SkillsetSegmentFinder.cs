@@ -255,9 +255,6 @@ namespace osu.Game.Rulesets.Osu.OsuSR
                     return times;
                 }
 
-                // OSU SR: a part of a property skillset (tech, low AR, reading) is played, and rated, as a whole: what makes it hard is how all of its notes go together.
-                bool asAWhole = SkillsetCombinations.PROPERTY_SKILLSETS.Contains(segment.Skillset);
-
                 // One real skillset (or none): the part as it is.
                 if (rated.Count <= 1)
                 {
@@ -277,21 +274,13 @@ namespace osu.Game.Rulesets.Osu.OsuSR
                 var weighted = Weights.Adjust(rawStars);
                 var retained = candidates.Count == 0 ? candidates : candidates.Where(l => weighted[l] >= candidates.Max(c => weighted[c]) * LABEL_STAR_RATIO).ToList();
 
-                if (retained.Count == 0 || asAWhole)
-                {
-                    return segment with
-                    {
-                        Labels = retained,
-                        LabelStars = weighted,
-                        StarRating = wholeStars ?? stars(null),
-                    };
-                }
-
+                // OSU SR: the star rating of a part is the one of the part as it is played (every note), whatever its skillsets: it is what the star range and the HUD show.
+                // The notes of one skillset alone (rawStars, LabelStars) only serve to compare skillsets: they leave out the notes between, so they undervalue a hard part.
                 return segment with
                 {
                     Labels = retained,
                     LabelStars = weighted,
-                    StarRating = retained.Count == 1 ? rawStars[retained[0]] : stars(timesOf(retained)),
+                    StarRating = wholeStars ?? stars(null),
                 };
             }
         }
