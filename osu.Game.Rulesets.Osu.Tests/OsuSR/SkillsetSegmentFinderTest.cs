@@ -450,7 +450,7 @@ namespace osu.Game.Rulesets.Osu.Tests.OsuSR
                 Assert.That(SkillsetCombinations.PlayableAs(segment, new[] { Skillset.Tech }), segment.Mixed ? Is.Null : Is.EqualTo(Skillset.Tech));
 
                 // Tech notes rated with the move into each of them are rated as part of this map, not as a much easier map of scattered notes.
-                if (segment.LabelStars.TryGetValue(Skillset.Tech, out double techStars))
+                if (segment.LabelStars!.TryGetValue(Skillset.Tech, out double techStars))
                     Assert.That(techStars, Is.GreaterThan(finder.Weights.Adjust(Skillset.Tech, segment.StarRating!.Value) * 0.6));
             }
 
