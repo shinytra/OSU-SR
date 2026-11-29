@@ -110,6 +110,7 @@ namespace osu.Game.Configuration
             SetDefault(OsuSetting.MenuTips, true);
 
             SetDefault(OsuSetting.AudioOffset, 0, -500.0, 500.0, 1);
+            SetDefault(OsuSetting.ShowAppliedOffset, false); // OSU SR
 
             SetDefault(OsuSetting.AutomaticallyAdjustBeatmapOffset, false);
 
@@ -367,6 +368,9 @@ namespace osu.Game.Configuration
         /// This is added to the audio track's current time. Higher values will cause gameplay to occur earlier, relative to the audio track.
         /// </summary>
         AudioOffset,
+
+        // OSU SR: shows the audio offset in effect at the top of the series screen.
+        ShowAppliedOffset,
 
         VolumeInactive,
         MenuMusic,

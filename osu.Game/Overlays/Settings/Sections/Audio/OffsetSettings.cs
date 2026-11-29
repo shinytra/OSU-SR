@@ -24,6 +24,13 @@ namespace osu.Game.Overlays.Settings.Sections.Audio
             Children = new Drawable[]
             {
                 new AudioOffsetAdjustControl { Current = config.GetBindable<double>(OsuSetting.AudioOffset) },
+                // OSU SR: lets the player check that the offset reaches the series.
+                new SettingsItemV2(new FormCheckBox
+                {
+                    Caption = "Show the applied offset in series",
+                    HintText = "Displays the audio offset in effect (ms) at the top of the series screen.",
+                    Current = config.GetBindable<bool>(OsuSetting.ShowAppliedOffset),
+                }),
                 new SettingsItemV2(new FormCheckBox
                 {
                     Caption = AudioSettingsStrings.AdjustBeatmapOffsetAutomatically,
