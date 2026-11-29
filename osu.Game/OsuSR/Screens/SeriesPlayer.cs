@@ -455,7 +455,8 @@ namespace osu.Game.OsuSR.Screens
                 // While its objects are in play the music is kept in time with them. After its last object it just runs on, ramping its tempo.
                 if (SeriesTimeline.TrackPositionAt(slots, i, time) is double position)
                 {
-                    position = Math.Max(0, position);
+                    // The audio offset (settings) shifts the music against the objects, like in a normal play.
+                    position = Math.Max(0, position - GameplayClockContainer.TotalAppliedOffset);
 
                     if ((!track.IsRunning || Math.Abs(track.CurrentTime - position) > max_drift) && Clock.CurrentTime - lastSeek[i] > min_seek_interval)
                     {
