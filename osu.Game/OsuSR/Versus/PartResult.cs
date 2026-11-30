@@ -1,10 +1,6 @@
 // Copyright (c) ppy Pty Ltd <contact@ppy.sh>. Licensed under the MIT Licence.
 // See the LICENCE file in the repository root for full licence text.
 
-using System.Collections.Generic;
-using System.ComponentModel;
-using System.Linq;
-
 namespace osu.Game.OsuSR.Versus
 {
     /// <summary>How one player did on one part (a round).</summary>
