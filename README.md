@@ -45,7 +45,7 @@ et les enchaîne dans une seule session de jeu continue, avec des transitions na
 3. Lancez `osu!.exe`. Windows SmartScreen peut avertir (application non signée) : « Informations complémentaires » puis « Exécuter quand même ».
 4. Menu principal : bouton **training**, cochez vos skillsets, puis **Commencer**.
 
-Au premier lancement, l'analyse de la bibliothèque prend du temps (environ 17 min pour ~12 000 maps sur un PC à 12 cœurs). Le résultat est mis en cache (`osu-sr/segment-cache.json`) et les sessions fonctionnent déjà pendant l'analyse sur ce qui est indexé.
+Au premier lancement, l'analyse de la bibliothèque prend du temps (environ 17 min pour ~12 000 maps sur un PC à 12 cœurs). Le résultat est mis en cache (`osu-sr/segment-cache.json`).
 
 ### Depuis les sources
 
