@@ -94,6 +94,26 @@ namespace osu.Game.OsuSR.Screens
 
         public Skillset[] SelectedSkillsets => SkillsetEnabled.Where(p => p.Value.Value).Select(p => p.Key).ToArray();
 
+        /// <summary>
+        /// Minimum share (%) of a played part that is the skillset it is played for, for every note skillset; 0 keeps each skillset's own.
+        /// Applied when a part is picked (see <see cref="SkillsetCombinations.PlayedMinimumShare"/>): changing it doesn't analyse the library again.
+        /// </summary>
+        public readonly BindableDouble MinimumSkillsetShare = new BindableDouble { MinValue = 0, MaxValue = SkillsetCombinations.MAXIMUM_SHARE_SETTING * 100, Precision = 5 };
+
+        /// <summary>The same per note skillset (%), on top of <see cref="MinimumSkillsetShare"/>; 0 for none.</summary>
+        public readonly IReadOnlyDictionary<Skillset, BindableDouble> SkillsetMinimumShares = SkillsetCombinations.SHARE_SETTING_SKILLSETS.ToDictionary(
+            s => s, _ => new BindableDouble { MinValue = 0, MaxValue = SkillsetCombinations.MAXIMUM_SHARE_SETTING * 100, Precision = 5 });
+
+        /// <summary>The minimum share of every skillset with the current setting (see <see cref="SkillsetCombinations.PlayedMinimumShare"/>).</summary>
+        public IReadOnlyDictionary<Skillset, double> MinimumShares
+        {
+            get
+            {
+                var overrides = SkillsetMinimumShares.ToDictionary(p => p.Key, p => p.Value.Value / 100);
+                return Enum.GetValues<Skillset>().ToDictionary(s => s, s => SkillsetCombinations.PlayedMinimumShare(s, MinimumSkillsetShare.Value / 100, overrides));
+            }
+        }
+
         public readonly BindableDouble MinimumStars = new BindableDouble(4) { MinValue = 0, MaxValue = 12, Precision = 0.1 };
         public readonly BindableDouble MaximumStars = new BindableDouble(6) { MinValue = 0, MaxValue = 12, Precision = 0.1 };
 
@@ -311,6 +331,11 @@ namespace osu.Game.OsuSR.Screens
             SeriesLength.Value = settings.SeriesLength;
             MixMode.Value = settings.MixMode;
             LongStreams.Value = settings.LongStreams;
+            MinimumSkillsetShare.Value = settings.MinimumSkillsetShare * 100;
+
+            foreach (var (skillset, share) in SkillsetMinimumShares)
+                share.Value = settings.SkillsetMinimumShares.GetValueOrDefault(skillset.ToString()) * 100;
+
             VersusEnabled.Value = versusScreen;
             VersusSendMissingMaps.Value = settings.VersusSendMissingMaps;
             VersusModeSetting.Value = settings.VersusMode;
@@ -456,6 +481,25 @@ namespace osu.Game.OsuSR.Screens
                                             {
                                                 LabelText = "Streams : passages longs (endurance, 20-30 s)",
                                                 Current = LongStreams,
+                                            },
+                                            section("Pureté", "part du skillset choisi dans ce qui est joué", colours, collapsible: true),
+                                            new SettingsSlider<double>
+                                            {
+                                                LabelText = "Part minimum du skillset choisi, en % (0 = seuils par défaut)",
+                                                Current = MinimumSkillsetShare,
+                                                KeyboardStep = 5,
+                                            },
+                                            new FillFlowContainer
+                                            {
+                                                RelativeSizeAxes = Axes.X,
+                                                AutoSizeAxes = Axes.Y,
+                                                Direction = FillDirection.Vertical,
+                                                ChildrenEnumerable = SkillsetMinimumShares.Select(p => new SettingsSlider<double>
+                                                {
+                                                    LabelText = $"{p.Key.GetDescription()} : part minimum en % (0 = défaut, {SkillsetCombinations.MinimumShare(p.Key):P0})",
+                                                    Current = p.Value,
+                                                    KeyboardStep = 5,
+                                                }),
                                             },
                                             section("Mods", null, colours, collapsible: true),
                                             modsButton = new RoundedButton
@@ -724,6 +768,13 @@ namespace osu.Game.OsuSR.Screens
             MaximumDuration.BindValueChanged(_ => refreshMapCounts());
             LongStreams.BindValueChanged(_ => refreshMapCounts());
             MixMode.BindValueChanged(_ => refreshMapCounts());
+
+            foreach (var share in SkillsetMinimumShares.Values.Prepend(MinimumSkillsetShare))
+            {
+                share.BindValueChanged(_ => refreshMapCounts());
+                share.BindValueChanged(_ => saveSettings());
+            }
+
             IncludeUnknownStatus.BindValueChanged(_ => refreshMapCounts());
 
             foreach (var enabled in SkillsetEnabled.Values)
@@ -911,6 +962,8 @@ namespace osu.Game.OsuSR.Screens
             settings.SeriesLength = SeriesLength.Value;
             settings.MixMode = MixMode.Value;
             settings.LongStreams = LongStreams.Value;
+            settings.MinimumSkillsetShare = MinimumSkillsetShare.Value / 100;
+            settings.SkillsetMinimumShares = SkillsetMinimumShares.Where(p => p.Value.Value > 0).ToDictionary(p => p.Key.ToString(), p => p.Value.Value / 100);
             settings.VersusEnabled = VersusEnabled.Value;
             settings.VersusSendMissingMaps = VersusSendMissingMaps.Value;
             settings.VersusMode = VersusModeSetting.Value;
@@ -959,6 +1012,7 @@ namespace osu.Game.OsuSR.Screens
                 var selected = SelectedSkillsets;
                 var mix = MixMode.Value;
                 bool longStreams = LongStreams.Value;
+                var shares = MinimumShares;
                 bool includeUnknown = IncludeUnknownStatus.Value;
                 var wantedDuration = duration;
 
@@ -987,8 +1041,8 @@ namespace osu.Game.OsuSR.Screens
                             return (maps, parts);
                         }
 
-                        var perSkillset = SkillsetEnabled.Keys.Select(s => (Skillset: s, Count: count(new SegmentChoice(new[] { s }, SkillsetMixMode.Alternate, longStreams)))).ToList();
-                        (int Maps, int Parts)? selection = selected.Length >= 2 ? count(new SegmentChoice(selected, mix, longStreams)) : null;
+                        var perSkillset = SkillsetEnabled.Keys.Select(s => (Skillset: s, Count: count(new SegmentChoice(new[] { s }, SkillsetMixMode.Alternate, longStreams, shares)))).ToList();
+                        (int Maps, int Parts)? selection = selected.Length >= 2 ? count(new SegmentChoice(selected, mix, longStreams, shares)) : null;
 
                         string text = $"Maps jouables ({min:N1}-{max:N1}★, déjà analysées) : " + string.Join(" · ", perSkillset.Select(p => $"{p.Skillset.GetDescription()} {p.Count.Maps}"));
 
@@ -1256,8 +1310,9 @@ namespace osu.Game.OsuSR.Screens
             bool preferTagged = PreferTaggedMaps.Value;
             double? previousBpm = MatchBpm.Value ? currentBpm : null;
             var recent = startedSkillsets.ToArray();
-            var choice = new SegmentChoice(skillsets, MixMode.Value, LongStreams.Value);
+            var choice = new SegmentChoice(skillsets, MixMode.Value, LongStreams.Value, MinimumShares);
             finder.PurityAdjustments = Feedback.PurityAdjustments;
+            finder.PlayedMinimumShares = choice.MinimumShares;
 
             var history = playHistory.Snapshot();
             var wantedDuration = duration;
@@ -1351,8 +1406,8 @@ namespace osu.Game.OsuSR.Screens
             return $"Aucun passage {skillsets} trouvé dans les maps entre {MinimumStars.Value:N1} et {MaximumStars.Value:N1} étoiles ({inRange} maps dans cette plage).";
         }
 
-        /// <summary>What the player asks for: the skillsets, how they mix, and the long streams option.</summary>
-        private record SegmentChoice(Skillset[] Skillsets, SkillsetMixMode Mode, bool LongStreams)
+        /// <summary>What the player asks for: the skillsets, how they mix, the long streams option and the share of the skillset in what is played.</summary>
+        private record SegmentChoice(Skillset[] Skillsets, SkillsetMixMode Mode, bool LongStreams, IReadOnlyDictionary<Skillset, double> MinimumShares)
         {
             public bool IsCombo => Mode == SkillsetMixMode.Combo && Skillsets.Length > 1;
         }
@@ -1380,6 +1435,10 @@ namespace osu.Game.OsuSR.Screens
                     return null;
 
                 played = SkillsetCombinations.PlayedAs(segment, skillset);
+
+                // OSU SR: the share of the skillset the player asks for (it can only be more than what the index holds).
+                if (!SkillsetCombinations.HasPlayedShare(played, choice.MinimumShares))
+                    return null;
             }
 
             // OSU SR: the star range is the section's real star rating, not a skillset-scaled one.
@@ -2165,12 +2224,13 @@ namespace osu.Game.OsuSR.Screens
             var cancellation = preparationCancellation = new CancellationTokenSource();
 
             var skillsets = draftSkillsets ?? SelectedSkillsets;
-            var choice = new SegmentChoice(skillsets, MixMode.Value, LongStreams.Value);
+            var choice = new SegmentChoice(skillsets, MixMode.Value, LongStreams.Value, MinimumShares);
             double min = MinimumStars.Value;
             double max = MaximumStars.Value;
             bool preferTagged = PreferTaggedMaps.Value;
             bool matchBpm = MatchBpm.Value;
             finder.PurityAdjustments = Feedback.PurityAdjustments;
+            finder.PlayedMinimumShares = choice.MinimumShares;
 
             // Only the feed's thread touches these.
             var played = new List<Skillset>();

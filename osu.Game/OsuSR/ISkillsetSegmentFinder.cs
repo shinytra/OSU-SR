@@ -35,6 +35,12 @@ namespace osu.Game.OsuSR
         IReadOnlyDictionary<Skillset, double> PurityAdjustments { get; set; }
 
         /// <summary>
+        /// The share of the played notes the player asks of each skillset (see <see cref="SkillsetCombinations.PlayedMinimumShare"/>), that a pre-drop and a post-drop
+        /// keep (see <see cref="ExtendSegment"/>). Not part of the index: it is applied when a part is picked and extended.
+        /// </summary>
+        IReadOnlyDictionary<Skillset, double> PlayedMinimumShares { get; set; }
+
+        /// <summary>
         /// Calculates the star rating of one segment alone, as if the rest of the map didn't exist.
         /// </summary>
         double CalculateStarRating(IWorkingBeatmap beatmap, MapSegment segment, CancellationToken cancellationToken = default);

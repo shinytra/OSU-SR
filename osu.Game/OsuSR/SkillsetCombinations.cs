@@ -1,6 +1,7 @@
 // Copyright (c) ppy Pty Ltd <contact@ppy.sh>. Licensed under the MIT Licence.
 // See the LICENCE file in the repository root for full licence text.
 
+using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Linq;
@@ -94,6 +95,48 @@ namespace osu.Game.OsuSR
             Skillset.Reading => 0.3,
             _ => 1,
         };
+
+        /// <summary>
+        /// The skillsets whose minimum share the player can raise in the session setup (<see cref="PlayedMinimumShare"/>): the note skillsets.
+        /// Tech, low AR and reading are properties of a whole part whose notes are other skillsets' notes: a share of them means little.
+        /// </summary>
+        public static readonly IReadOnlyList<Skillset> SHARE_SETTING_SKILLSETS = LABEL_SKILLSETS.Except(PROPERTY_SKILLSETS).ToArray();
+
+        /// <summary>Highest minimum share the player can ask for.</summary>
+        public const double MAXIMUM_SHARE_SETTING = 0.9;
+
+        /// <summary>
+        /// The share of the played notes a skillset must have for a part to be played for it, with the player's setting:
+        /// the highest of its own minimum share (<see cref="MinimumShare"/>), the global setting and its own setting (0 for none).
+        /// The setting can only raise it: parts under the minimum share aren't in the index, and asking for less would need to analyse the whole library again.
+        /// It doesn't change the index, so changing it needs no analysis. The property skillsets keep their own.
+        /// </summary>
+        public static double PlayedMinimumShare(Skillset skillset, double global, IReadOnlyDictionary<Skillset, double>? overrides)
+        {
+            double share = MinimumShare(skillset);
+
+            if (!SHARE_SETTING_SKILLSETS.Contains(skillset))
+                return share;
+
+            return Math.Min(MAXIMUM_SHARE_SETTING, Math.Max(share, Math.Max(global, overrides?.GetValueOrDefault(skillset) ?? 0)));
+        }
+
+        /// <summary>
+        /// Whether a part, as it is played (see <see cref="PlayedAs"/>), has the share of its skillset the player asks for (see <see cref="PlayedMinimumShare"/>).
+        /// Parts made by the player (no shares) are kept: their skillset is the player's choice. Without a setting above the skillset's own minimum share, nothing is filtered.
+        /// </summary>
+        public static bool HasPlayedShare(MapSegment played, IReadOnlyDictionary<Skillset, double> minimumShares)
+        {
+            if (!minimumShares.TryGetValue(played.Skillset, out double minimum) || !played.Shares.TryGetValue(played.Skillset, out double share))
+                return true;
+
+            // Not raised: what the index and PlayableAs already ask (a part found for its skillset has its finder's purity, with the player's adjustments).
+            if (minimum <= MinimumShare(played.Skillset))
+                return true;
+
+            // (Shares are rounded to 4 decimals in the index.)
+            return share >= minimum - 1e-4;
+        }
 
         /// <summary>
         /// Highest share of a part's notes that may be jumps for the part to be played for alt (whatever it was found for): alt is tapping, not aim.

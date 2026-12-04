@@ -1014,6 +1014,10 @@ namespace osu.Game.Rulesets.Osu.Tests.OsuSR
             Assert.That(majority.ObjectCount, Is.GreaterThan(extended.ObjectCount));
             Assert.That(majority.Purity, Is.GreaterThanOrEqualTo(SkillsetCombinations.PLAYED_MIN_SHARE));
 
+            // The share the player asks for in the session setup holds over the extended part too.
+            var asked = new SkillsetSegmentFinder { PlayedMinimumShares = new Dictionary<Skillset, double> { [Skillset.Streams] = 0.95 } }.ExtendSegment(beatmap, hard, 12_000, 5_000);
+            Assert.That(asked.Purity, Is.GreaterThanOrEqualTo(0.95));
+
             // (It used to go down to the minimum purity of streams: 0.65.)
             Assert.That(finder.ExtensionMaxPurityLoss, Is.EqualTo(0.1));
             Assert.That(extended.Purity, Is.GreaterThanOrEqualTo(0.9));
