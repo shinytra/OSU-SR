@@ -3,57 +3,9 @@
 
 using System;
 using System.Collections.Generic;
-using System.ComponentModel;
-using System.Linq;
 
 namespace osu.Game.OsuSR.Versus
 {
-    /// <summary>How a versus game is won.</summary>
-    public enum VersusMode
-    {
-        [Description("Score total (le plus gros score à la fin)")]
-        TotalScore,
-
-        [Description("Manches (chaque passage est une manche)")]
-        Rounds,
-
-        [Description("Survie (série infinie, la difficulté monte)")]
-        Survival,
-
-        [Description("Tir à la corde (jauge entre vous deux)")]
-        TugOfWar,
-    }
-
-    /// <summary>What decides a round in <see cref="VersusMode.Rounds"/>.</summary>
-    public enum VersusRoundMetric
-    {
-        [Description("Précision")]
-        Accuracy,
-
-        [Description("Score")]
-        Score,
-    }
-
-    /// <summary>How one player did on one part (a round).</summary>
-    public class PartResult
-    {
-        public int Part { get; set; }
-        public double Accuracy { get; set; }
-
-        /// <summary>The score gained during the part.</summary>
-        public long Score { get; set; }
-    }
-
-    /// <summary>The end of a game. <see cref="Winner"/> is "host", "guest" or "draw".</summary>
-    public class VersusVerdict
-    {
-        public string Winner { get; set; } = "draw";
-        public string Reason { get; set; } = string.Empty;
-
-        /// <summary>"Victoire", "Défaite" or "Égalité", from the point of view of a player.</summary>
-        public string Describe(bool localIsHost) => Winner == "draw" ? "Égalité" : (Winner == "host") == localIsHost ? "Victoire" : "Défaite";
-    }
-
     /// <summary>
     /// Follows how a versus game goes and decides who wins, for the mode picked (see <see cref="VersusMode"/>). Both players run one on the same exchanged data,
     /// but only the host's makes the verdict, which it sends to the guest, so the two can never disagree.
@@ -269,45 +221,6 @@ namespace osu.Game.OsuSR.Versus
             string winner = side == Side.Draw ? "draw" : (side == Side.Local) == localIsHost ? "host" : "guest";
             Verdict = new VersusVerdict { Winner = winner, Reason = reason };
             VerdictReached?.Invoke(Verdict);
-        }
-    }
-
-    /// <summary>
-    /// The skillset draft: before a game, the players take turns banning skillsets (the host first), and the game is played with what is left.
-    /// </summary>
-    public class VersusDraft
-    {
-        private readonly List<string> pool;
-        private readonly List<string> bans = new List<string>();
-
-        /// <param name="pool">The skillsets the host picked.</param>
-        public VersusDraft(IEnumerable<string> pool)
-        {
-            this.pool = pool.Distinct().ToList();
-
-            // Two bans each at most, and something always left to play.
-            BansEach = Math.Clamp((this.pool.Count - 1) / 2, 0, 2);
-        }
-
-        public int BansEach { get; }
-
-        public IReadOnlyList<string> Bans => bans;
-
-        public IReadOnlyList<string> Remaining => pool.Where(s => !bans.Contains(s)).ToList();
-
-        public bool IsFinished => bans.Count >= BansEach * 2;
-
-        /// <summary>Whether the host bans next.</summary>
-        public bool HostsTurn => bans.Count % 2 == 0;
-
-        /// <summary>Bans a skillset, if it is that player's turn and the skillset is still there.</summary>
-        public bool TryBan(string skillset, bool byHost)
-        {
-            if (IsFinished || byHost != HostsTurn || !Remaining.Contains(skillset))
-                return false;
-
-            bans.Add(skillset);
-            return true;
         }
     }
 }
