@@ -16,6 +16,7 @@ using osu.Game.Configuration;
 using osu.Game.OsuSR;
 using osu.Game.Rulesets.Difficulty.Preprocessing;
 using osu.Game.Rulesets.Difficulty.Skills;
+using osu.Game.Rulesets.Difficulty.Utils;
 using osu.Game.Rulesets.Mods;
 using osu.Game.Rulesets.Objects;
 using osu.Game.Rulesets.Osu.Beatmaps;
@@ -950,11 +951,24 @@ namespace osu.Game.Rulesets.Osu.OsuSR
         }
 
         /// <summary>
+        /// Share (0 to 1) of the difficulty of a segment's notes (<see cref="SkillsetProfile.NoteDifficulties"/>) that is in the notes of its skillset:
+        /// under <see cref="MapSegment.Purity"/>, its notes are the easy ones of the segment.
+        /// </summary>
+        public static double WeightedShareOf(SkillsetProfile profile, MapSegment segment)
+        {
+            int first = findFirst(profile.Objects, h => h.StartTime >= segment.FirstObjectTime - 0.5);
+            int last = findLast(profile.Objects, h => h.GetEndTime() <= segment.EndTime + 0.5);
+            return first < 0 || last < first ? 0 : sumsOf(profile)[segment.Skillset].WeightedShare(first, last);
+        }
+
+        /// <summary>
         /// Prefix sums of a skillset's matching notes and their difficulties, to score any window in constant time.
         /// </summary>
         private class SkillsetSums
         {
             private readonly double[] difficulty;
+            private readonly double[] matchingLoad;
+            private readonly double[] load;
             private readonly int[] matching;
             private readonly IReadOnlyList<HitObject> objects;
 
@@ -966,12 +980,16 @@ namespace osu.Game.Rulesets.Osu.OsuSR
 
                 difficulty = new double[objects.Count + 1];
                 matching = new int[objects.Count + 1];
+                matchingLoad = new double[objects.Count + 1];
+                load = new double[objects.Count + 1];
 
                 for (int i = 0; i < objects.Count; i++)
                 {
                     bool matches = (profile.Notes[i].Pattern & patterns) != 0;
                     difficulty[i + 1] = difficulty[i] + (matches ? values[i] : 0);
                     matching[i + 1] = matching[i] + (matches ? 1 : 0);
+                    load[i + 1] = load[i] + profile.NoteDifficulties[i];
+                    matchingLoad[i + 1] = matchingLoad[i] + (matches ? profile.NoteDifficulties[i] : 0);
                 }
             }
 
@@ -980,6 +998,13 @@ namespace osu.Game.Rulesets.Osu.OsuSR
             public bool Matches(int index) => matching[index + 1] > matching[index];
 
             public double Purity(int first, int last) => (double)Matching(first, last) / (last - first + 1);
+
+            /// <summary>Share of the difficulty of the notes that is in the matching ones (their count share when nothing has any difficulty).</summary>
+            public double WeightedShare(int first, int last)
+            {
+                double total = load[last + 1] - load[first];
+                return total > 1e-9 ? Math.Clamp((matchingLoad[last + 1] - matchingLoad[first]) / total, 0, 1) : Purity(first, last);
+            }
 
             /// <summary>Difficulty of the matching notes per second, times purity.</summary>
             public double Score(int first, int last, double length)
@@ -1048,7 +1073,7 @@ namespace osu.Game.Rulesets.Osu.OsuSR
                     // Low AR is chosen by how hard it is to read, not by how hard its notes are.
                     [Skillset.LowAr] = reading,
                     [Skillset.Reading] = reading,
-                }, notes, playableBeatmap);
+                }, notes, playableBeatmap) { NoteDifficulties = recorder.Overall };
             }
         }
 
@@ -1063,6 +1088,7 @@ namespace osu.Game.Rulesets.Osu.OsuSR
             public readonly List<double> Flow = new List<double>();
             public readonly List<double> Agility = new List<double>();
             public readonly List<double> Rhythm = new List<double>();
+            public readonly List<double> Overall = new List<double>();
 
             public ObjectRecorder(Mod[] mods)
                 : base(mods)
@@ -1074,14 +1100,27 @@ namespace osu.Game.Rulesets.Osu.OsuSR
                 Objects.Add(current);
 
                 // Same multipliers as the aim skill, so the values are on the scale lazer uses.
-                Snap.Add(SnapAimEvaluator.EvaluateDifficultyOf(current, true) * 70.9);
-                Flow.Add(FlowAimEvaluator.EvaluateDifficultyOf(current, true) * 242.0);
-                Agility.Add(AgilityEvaluator.EvaluateDifficultyOf(current) * 2.35);
-                Rhythm.Add(RhythmEvaluator.EvaluateDifficultyOf(current));
+                double snap = SnapAimEvaluator.EvaluateDifficultyOf(current, true) * 70.9;
+                double flow = FlowAimEvaluator.EvaluateDifficultyOf(current, true) * 242.0;
+                double agility = AgilityEvaluator.EvaluateDifficultyOf(current) * 2.35;
+                double rhythm = RhythmEvaluator.EvaluateDifficultyOf(current);
+
+                Snap.Add(snap);
+                Flow.Add(flow);
+                Agility.Add(agility);
+                Rhythm.Add(rhythm);
+
+                // The whole note, whatever its skillset: aimed the easier way (snapped or flowed, as the aim skill has it), plus tapped. Without the strains,
+                // which would give an easy note the difficulty of the hard ones before it.
+                double aim = Math.Min(DiffUtils.Norm(1.2, snap, agility), flow) * 1.12;
+                double speed = SpeedEvaluator.EvaluateDifficultyOf(current) * rhythm * 1.16;
+                Overall.Add(DiffUtils.Norm(1.1, finite(aim), finite(speed)));
                 return 0;
             }
 
             public override double DifficultyValue() => 0;
+
+            private static double finite(double value) => double.IsFinite(value) && value > 0 ? value : 0;
         }
     }
 
@@ -1096,6 +1135,11 @@ namespace osu.Game.Rulesets.Osu.OsuSR
         IReadOnlyList<NoteFeatures> Notes,
         IBeatmap? Beatmap)
     {
+        /// <summary>
+        /// How hard each of <see cref="Objects"/> is, whatever its skillset (aim and tapping together): the one scale on which notes of different skillsets compare.
+        /// </summary>
+        public IReadOnlyList<double> NoteDifficulties { get; init; } = Array.Empty<double>();
+
         /// <summary>Star rating of the whole map, with the mods it was analysed with.</summary>
         public double StarRating { get; init; }
 

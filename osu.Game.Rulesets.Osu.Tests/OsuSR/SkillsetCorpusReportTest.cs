@@ -203,10 +203,12 @@ namespace osu.Game.Rulesets.Osu.Tests.OsuSR
                         MapRatio = stars > 0 && s.StarRating is double rated ? round(rated / stars) : null,
                         Skillset = s.Skillset.ToString(),
                         Start = Math.Round(s.StartTime),
+                        FirstObject = Math.Round(s.FirstObjectTime),
                         End = Math.Round(s.EndTime),
                         ObjectCount = s.ObjectCount,
                         Purity = round(s.Purity),
                         OwnShare = round(own),
+                        WeightedShare = round(SkillsetSegmentFinder.WeightedShareOf(profile, s)),
                         RequiredPurity = round(SkillsetSegmentFinder.DefaultMinimumPurity(s.Skillset)),
                         Long = s.Long,
                         Mixed = s.Mixed,
@@ -304,6 +306,31 @@ namespace osu.Game.Rulesets.Osu.Tests.OsuSR
             }
 
             sb.AppendLine();
+            sb.AppendLine("## Purity against the floor (regular sections)");
+            sb.AppendLine();
+            sb.AppendLine("Mixed sections (for the combo mode only) are under the floor by definition: they are counted apart, and not in the other columns, but they are in the table above.");
+            sb.AppendLine("Weighted share: share of the section's difficulty that is in the notes of the skillset.");
+            sb.AppendLine();
+            sb.AppendLine("| Skillset | Floor | Mixed sections | Regular sections | Maps | Purity median | Under the floor | Sections within 0.05 of the floor | Weighted share p10 | Weighted share median | Object length p10 / median / p90 (s) |");
+            sb.AppendLine("|---|---|---|---|---|---|---|---|---|---|---|");
+
+            foreach (var (skillset, sections) in perSkillset)
+            {
+                double floor = SkillsetSegmentFinder.DefaultMinimumPurity(skillset);
+                var regular = sections.Where(s => !s.Segment.Mixed).ToList();
+                var purity = regular.Select(s => s.Segment.Purity).OrderBy(v => v).ToList();
+                var weighted = regular.Select(s => s.Segment.WeightedShare).OrderBy(v => v).ToList();
+                var lengths = regular.Select(s => (s.Segment.End - s.Segment.FirstObject) / 1000).OrderBy(v => v).ToList();
+                // (The purities are rounded to 4 digits.)
+                int under = purity.Count(p => p < floor - 1e-4);
+                int close = purity.Count(p => p >= floor - 1e-4 && p < floor + 0.05);
+
+                sb.AppendLine($"| {skillset} | {f(floor, "0.00")} | {sections.Count - regular.Count} | {regular.Count} | {regular.Select(s => s.Map).Distinct().Count()} | {f(percentile(purity, 0.5))} | {under} | "
+                              + $"{close}{(regular.Count == 0 ? string.Empty : $" ({f((double)close / regular.Count, "P0")})")} | {f(percentile(weighted, 0.1))} | {f(percentile(weighted, 0.5))} | "
+                              + $"{f(percentile(lengths, 0.1), "0.0")} / {f(percentile(lengths, 0.5), "0.0")} / {f(percentile(lengths, 0.9), "0.0")} |");
+            }
+
+            sb.AppendLine();
             sb.AppendLine("## Section star histogram (0.5 buckets)");
             sb.AppendLine();
 
@@ -324,8 +351,8 @@ namespace osu.Game.Rulesets.Osu.Tests.OsuSR
             foreach (var pattern in all_patterns)
                 sb.AppendLine($"- {pattern}: {f(reports.Count == 0 ? 0 : reports.Average(m => m.PatternCoverage[pattern.ToString()]), "P1")}");
 
-            appendWorst(sb, "Top 10 sections by lowest purity margin (purity - skillset's required purity)",
-                reports, s => s.Purity - s.RequiredPurity);
+            appendWorst(sb, "Top 10 regular sections by lowest purity margin (purity - skillset's required purity)",
+                reports, s => s.Mixed ? double.PositiveInfinity : s.Purity - s.RequiredPurity);
             appendWorst(sb, "Top 10 sections by lowest own share (share of the section's notes matching its skillset)",
                 reports, s => s.OwnShare);
 
@@ -377,11 +404,16 @@ namespace osu.Game.Rulesets.Osu.Tests.OsuSR
 
             public double? MapRatio { get; set; }
             public double Start { get; set; }
+            public double FirstObject { get; set; }
             public double End { get; set; }
             public int ObjectCount { get; set; }
             public double Purity { get; set; }
             public double OwnShare { get; set; }
             public double RequiredPurity { get; set; }
+
+            /// <summary>Share of the difficulty of the section that is in the notes of its skillset.</summary>
+            public double WeightedShare { get; set; }
+
             public bool Long { get; set; }
             public bool Mixed { get; set; }
             public Dictionary<string, double> Shares { get; set; } = new Dictionary<string, double>();
