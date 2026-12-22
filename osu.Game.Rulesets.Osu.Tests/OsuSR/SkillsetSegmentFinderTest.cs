@@ -256,7 +256,7 @@ namespace osu.Game.Rulesets.Osu.Tests.OsuSR
         public void TestSameSectionForSeveralSkillsets()
         {
             // A wide stream is a streams section and a spaced streams one: the same section, rated the same, each with the purity of its own skillset.
-            var found = finder.FindRefinedSegments(createBeatmap(stream(0, 300, 110)), new[] { Skillset.Streams, Skillset.SpacedStreams }, 3);
+            var found = finder.FindRefinedSegments(createBeatmap(stream(0, 97, 110)), new[] { Skillset.Streams, Skillset.SpacedStreams }, 3);
             var streams = found[Skillset.Streams];
             var same = found[Skillset.SpacedStreams].Where(p => streams.Any(p.IsSameSection)).ToList();
 
@@ -266,9 +266,10 @@ namespace osu.Game.Rulesets.Osu.Tests.OsuSR
                 Assert.That(streams.First(spaced.IsSameSection).StarRating, Is.EqualTo(spaced.StarRating));
 
             // Long ones too (their purity was the share of their 33+ note streams).
-            Assert.That(streams.Any(p => p.Long));
+            var longer = finder.FindRefinedSegments(createBeatmap(stream(0, 300, 110)), new[] { Skillset.Streams, Skillset.SpacedStreams }, 3);
+            Assert.That(longer[Skillset.Streams].Any(p => p.Long));
 
-            foreach (var segment in found.Values.SelectMany(l => l))
+            foreach (var segment in found.Values.Concat(longer.Values).SelectMany(l => l))
                 Assert.That(segment.Purity, Is.EqualTo(segment.Shares[segment.Skillset]).Within(1e-3), segment.ToString());
         }
 
@@ -1196,32 +1197,104 @@ namespace osu.Game.Rulesets.Osu.Tests.OsuSR
         }
 
         [Test]
-        public void TestSegmentEdgesAreTheSkillsetsNotes()
+        public void TestSegmentStartsAndEndsWhereItsPatternDoes()
         {
-            // 5-note bursts a beat and a half apart, with a lone burst far before them, among 1/2 notes: the part is cut around the bursts.
+            // 5-note bursts a beat and a half apart, with a lone burst far before them, among 1/2 notes: the part goes from the first bar of bursts to the last one.
             var objects = new List<HitObject>();
             objects.AddRange(squareJumps(0, 4, beat));
             objects.AddRange(stream(4 * beat, 3, spacing: 20));
-            objects.AddRange(line(5 * beat, beat / 2, Enumerable.Repeat(40f, 14)));
+            objects.AddRange(line(5 * beat, beat / 2, Enumerable.Repeat(40f, 21)));
 
             for (int i = 0; i < 12; i++)
-                objects.AddRange(stream(13 * beat + i * 2.5 * beat, 5, spacing: 20).Concat(new[] { circle(13 * beat + i * 2.5 * beat + 1.75 * beat, new Vector2(300, 300)) }));
+                objects.AddRange(stream(16 * beat + i * 2.5 * beat, 5, spacing: 20).Concat(new[] { circle(16 * beat + i * 2.5 * beat + 1.75 * beat, new Vector2(300, 300)) }));
 
-            objects.AddRange(line(13 * beat + 30 * beat, beat / 2, Enumerable.Repeat(40f, 30)));
+            objects.AddRange(line(16 * beat + 30 * beat, beat / 2, Enumerable.Repeat(40f, 30)));
 
-            var profile = new SkillsetSegmentFinder { SnapToBars = false }.Analyse(createBeatmap(objects));
-            var segments = new SkillsetSegmentFinder { SnapToBars = false }.FindSegments(profile, Skillset.Bursts, 1);
+            var profile = finder.Analyse(createBeatmap(objects));
+            var segment = finder.FindSegments(profile, Skillset.Bursts, 1).Single();
 
-            Assert.That(segments, Is.Not.Empty);
-            var segment = segments[0];
-
-            int first = profile.Objects.ToList().FindIndex(o => o.StartTime >= segment.FirstObjectTime - 0.5);
-            int last = profile.Objects.ToList().FindLastIndex(o => o.GetEndTime() <= segment.EndTime + 0.5);
-
-            Assert.That(profile.Notes[first].Pattern.HasFlag(NotePattern.Burst), segment.ToString());
-            Assert.That(profile.Notes[last].Pattern.HasFlag(NotePattern.Burst), segment.ToString());
-            Assert.That(segment.FirstObjectTime, Is.GreaterThanOrEqualTo(13 * beat - 1), "the lone burst before the 1/2 notes is cut");
+            Assert.That(segment.FirstObjectTime, Is.EqualTo(16 * beat).Within(1), segment.ToString());
+            // (The bursts stop in the middle of a bar.)
+            Assert.That(segment.EndTime, Is.InRange(42 * beat, 48 * beat), segment.ToString());
             Assert.That(segment.Purity, Is.EqualTo(segment.Shares[Skillset.Bursts]).Within(1e-3), "the purity is the played part's");
+        }
+
+        [Test]
+        public void TestSegmentLastsAsLongAsItsPattern([Values(32, 48, 64)] int beats)
+        {
+            // Easy 1/1 notes, a stream, easy notes again: the part is the stream, whatever its length (11, 16 and 21 s).
+            var objects = squareJumps(0, 32, beat).Concat(stream(32 * beat, beats * 4, 60)).Concat(squareJumps((32 + beats) * beat, 32, beat)).ToList();
+            var segment = finder.FindSegments(finder.Analyse(createBeatmap(objects)), Skillset.Streams, 1).Single();
+
+            Assert.That(segment.FirstObjectTime, Is.EqualTo(32 * beat).Within(1), segment.ToString());
+            Assert.That(segment.EndTime, Is.EqualTo((32 + beats) * beat).Within(beat), segment.ToString());
+        }
+
+        [Test]
+        public void TestAShortDipDoesNotCutASegment()
+        {
+            // Two streams of 6 bars with a bar of 1/1 between: one part. With 6 bars between, two.
+            List<HitObject> streams(int between)
+                => stream(0, 96, 60).Concat(squareJumps(24 * beat, between, beat)).Concat(stream((24 + between) * beat, 96, 60)).ToList();
+
+            var close = finder.FindSegments(finder.Analyse(createBeatmap(streams(4))), Skillset.Streams, 3);
+            Assert.That(close, Has.Count.EqualTo(1));
+            Assert.That(close[0].EndTime - close[0].FirstObjectTime, Is.EqualTo(52 * beat).Within(beat));
+
+            var apart = finder.FindSegments(finder.Analyse(createBeatmap(streams(24))), Skillset.Streams, 3);
+            Assert.That(apart, Has.Count.EqualTo(2));
+            Assert.That(apart.All(s => s.EndTime - s.FirstObjectTime < 26 * beat));
+        }
+
+        [Test]
+        public void TestSegmentsNeverRunThroughABreak()
+        {
+            // 10 s of jumps, a 4 s break, 10 s of jumps.
+            const double second_start = 10_000 + 4_000;
+            var profile = finder.Analyse(createBeatmap(squareJumps(0, 60).Concat(squareJumps(second_start, 60)).ToList()));
+
+            foreach (var skillset in new[] { Skillset.Jumps, Skillset.Reading, Skillset.LowAr })
+            {
+                foreach (var segment in finder.FindAllSegments(profile, skillset))
+                    Assert.That(segment.EndTime < second_start || segment.FirstObjectTime >= second_start - 1, segment.ToString());
+            }
+
+            Assert.That(finder.FindSegments(profile, Skillset.Jumps), Has.Count.EqualTo(2));
+        }
+
+        [Test]
+        public void TestSustainedDifficultyBeatsASpike()
+        {
+            // 16 s of jumps, and later one bar of screen-wide jumps among easy notes: the part is what is hard for long.
+            var objects = squareJumps(0, 97).ToList();
+            objects.AddRange(Enumerable.Range(0, 48).Select(i => circle(60 * beat + i * beat / 2, i >= 20 && i < 28 ? new Vector2(i % 2 * 500, i % 2 * 380) : new Vector2(200 + i % 2 * 80, 150))));
+
+            var segments = finder.FindSegments(finder.Analyse(createBeatmap(objects)), Skillset.Jumps, 1);
+            Assert.That(segments.Single().EndTime, Is.LessThan(50 * beat), segments[0].ToString());
+        }
+
+        [Test]
+        public void TestSegmentsOfOddTimings()
+        {
+            // Tempos from very slow to very fast, changing in the middle of bars and many times: segments are found, in bounds and apart.
+            foreach (double beatLength in new[] { 60_000 / 30.0, 60_000 / 60.0, beat, 60_000 / 400.0, 20 })
+            {
+                var beatmap = createBeatmap(squareJumps(0, 400), beatLength: beatLength);
+
+                for (int i = 1; i < 40; i++)
+                    beatmap.Beatmap.ControlPointInfo.Add(i * 777, new TimingControlPoint { BeatLength = beatLength * (i % 2 == 0 ? 1 : 1.1) });
+
+                var profile = finder.Analyse(beatmap);
+
+                foreach (var skillset in Enum.GetValues<Skillset>())
+                {
+                    foreach (var segment in finder.FindSegments(profile, skillset))
+                    {
+                        Assert.That(segment.EndTime - segment.FirstObjectTime, Is.InRange(5_000, 30_500), $"{beatLength} {segment}");
+                        Assert.That(segment.StartTime, Is.LessThanOrEqualTo(segment.FirstObjectTime));
+                    }
+                }
+            }
         }
 
         [Test]

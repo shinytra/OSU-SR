@@ -28,8 +28,10 @@ namespace osu.Game.OsuSR
         /// higher minimum purities, edges cut around the skillset's notes, purity of the played part.
         /// 11: the purity adjustments are gone from the key (no more "wrongly classified" reports).
         /// 12: star ratings on the scale of whole maps (a part is rated as if it went on, with warm strains); the purity of a long part is its share of streams.
+        /// 13: note labels that one note a bit off doesn't change; parts of 8 to 30 s from bar line to bar line, as long as their pattern lasts, by sustained difficulty;
+        /// mostly their skillset in difficulty too.
         /// </remarks>
-        public const int VERSION = 12;
+        public const int VERSION = 13;
 
         private const string directory = "osu-sr";
         private const string cache_file = "segment-cache.json";

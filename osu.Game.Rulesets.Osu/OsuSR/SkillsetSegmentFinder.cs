@@ -35,7 +35,8 @@ namespace osu.Game.Rulesets.Osu.OsuSR
     /// </summary>
     /// <remarks>
     /// Every note is first labelled with the patterns it belongs to (<see cref="PatternClassifier"/>).
-    /// A segment then scores, for a skillset, the difficulty of its matching notes per second (from the lazer evaluator that fits the skillset),
+    /// A segment goes from a bar line to another, 8 to 30 s later: as long as the pattern lasts (<see cref="LENGTH_EXPONENT"/>).
+    /// It scores, for a skillset, the difficulty of its matching notes per second (from the lazer evaluator that fits the skillset), when it is sustained,
     /// times how much of it is the skillset: the share of its notes that match, or of its difficulty when that is lower.
     /// Segments that don't have enough of it are skipped, so a very hard mixed part doesn't win every skillset.
     /// Besides those, streams have long segments (the "long" option) and every skillset has mixed segments, for the combo mode
@@ -43,11 +44,29 @@ namespace osu.Game.Rulesets.Osu.OsuSR
     /// </remarks>
     public class SkillsetSegmentFinder : ISkillsetSegmentFinder
     {
-        /// <summary>Candidate lengths (ms) of a segment's hit object window. The best scoring one wins.</summary>
-        public IReadOnlyList<double> SegmentLengths { get; init; } = new[] { 10_000.0, 15_000, 20_000 };
+        /// <summary>Shortest and longest (ms, map time) a segment can be. In between, it lasts as long as the pattern does (see <see cref="LENGTH_EXPONENT"/>).</summary>
+        public (double Minimum, double Maximum) SegmentLength { get; init; } = (8_000, 30_000);
 
-        /// <summary>Candidate lengths (ms) of the long streams segments (the endurance option of <see cref="Skillset.Streams"/>).</summary>
-        public IReadOnlyList<double> LongSegmentLengths { get; init; } = new[] { 20_000.0, 30_000 };
+        /// <summary>Shortest and longest (ms, map time) a long streams segment can be (the endurance option of <see cref="Skillset.Streams"/>).</summary>
+        public (double Minimum, double Maximum) LongSegmentLength { get; init; } = (20_000, 30_000);
+
+        /// <summary>
+        /// How much a segment's length counts in its score, next to its sustained difficulty: (length)^this × difficulty per second.
+        /// </summary>
+        /// <remarks>
+        /// OSU SR: this is what makes a segment last as long as its pattern. One more bar raises the score when it is at least 1 - this (60 %) as hard as the segment is on average,
+        /// so a segment grows over all of a hard passage, through a short dip, and stops where it stays easier; cutting an edge bar raises it when the bar is under that.
+        /// </remarks>
+        public const double LENGTH_EXPONENT = 0.4;
+
+        /// <summary>
+        /// The other segments of a skillset in a map are at least this share of the best one's sustained difficulty: what is left of a map with one hard passage isn't a training for it.
+        /// </summary>
+        /// <remarks>OSU SR: star ratings go about with the square root of the difficulty: 0.4 is about 0.63 of the stars.</remarks>
+        public const double MINIMUM_OF_BEST = 0.4;
+
+        /// <summary>A gap between two objects over this (ms) is dead time: there is nothing to train in what is over it.</summary>
+        public const double DEAD_GAP = 1_000;
 
         /// <summary>Minimum share of a long streams segment's notes that are in streams of <see cref="PatternClassifier.DEATHSTREAM_LENGTH"/>+ notes.</summary>
         public const double LONG_MINIMUM_PURITY = 0.65;
@@ -61,10 +80,10 @@ namespace osu.Game.Rulesets.Osu.OsuSR
         /// <summary>Minimum gap (ms) between two segments picked from the same map.</summary>
         public double MinimumGap { get; init; } = 2_000;
 
-        /// <summary>Whether segment edges move to the nearest bar lines, so segments start and end with the music's phrases.</summary>
+        /// <summary>Whether segments start and end on bar lines, with the music's phrases (at any second otherwise).</summary>
         public bool SnapToBars { get; init; } = true;
 
-        /// <summary>How far (ms) an edge may move when snapping to a bar line.</summary>
+        /// <summary>How far (ms) an edge may move when snapping to a bar line, once extended (see <see cref="ExtendSegment"/>).</summary>
         public double MaximumSnap { get; init; } = 4_000;
 
         /// <summary>Overrides every skillset's minimum purity (for tests).</summary>
@@ -480,10 +499,7 @@ namespace osu.Game.Rulesets.Osu.OsuSR
             bool accepts(int first, int last) => own.Share(first, last) >= minimumPurity
                                                  && (skillset != Skillset.Alt || jumps.Purity(first, last) <= SkillsetCombinations.ALT_MAX_JUMP_SHARE);
 
-            // (The property skillsets are what all of their part's notes make together: their edges aren't cut.)
-            double? trimFloor = SkillsetCombinations.PROPERTY_SKILLSETS.Contains(skillset) ? null : minimumPurity;
-
-            return search(profile, skillset, own, SegmentLengths, maxSegments, accepts, false, false, trimFloor);
+            return search(profile, skillset, own, SegmentLength, maxSegments, accepts, false, false);
         }
 
         /// <summary>
@@ -498,7 +514,7 @@ namespace osu.Game.Rulesets.Osu.OsuSR
             var own = longSumsOf(profile);
             double minimumPurity = longMinimumPurity;
 
-            return search(profile, Skillset.Streams, own, LongSegmentLengths, maxSegments, (first, last) => own.Share(first, last) >= minimumPurity, true, false, minimumPurity);
+            return search(profile, Skillset.Streams, own, LongSegmentLength, maxSegments, (first, last) => own.Share(first, last) >= minimumPurity, true, false);
         }
 
         /// <summary>
@@ -532,7 +548,7 @@ namespace osu.Game.Rulesets.Osu.OsuSR
                 return share >= SkillsetCombinations.COMBO_MIN_SHARE && !regular && partners.Any(p => p.Purity(first, last) >= SkillsetCombinations.COMBO_MIN_SHARE);
             }
 
-            return search(profile, skillset, own, SegmentLengths, maxSegments, mixed, false, true, null);
+            return search(profile, skillset, own, SegmentLength, maxSegments, mixed, false, true);
         }
 
         /// <summary>The regular segments of a skillset, then its long ones (streams only), then its mixed ones (see <see cref="MapSegment.Long"/>, <see cref="MapSegment.Mixed"/>).</summary>
@@ -548,47 +564,72 @@ namespace osu.Game.Rulesets.Osu.OsuSR
         }
 
         /// <summary>
-        /// A part's edges are trimmed (see <see cref="trimEdges"/>) down to this share of the shortest candidate length, no shorter:
-        /// 8 s of a 10 s window. Shorter parts are lengthened when played (with their build-up, see <see cref="ExtendSegment"/>).
+        /// The best segments of a skillset: every stretch between two edges of the map's grid (bar lines, see <see cref="PhraseGrid"/>) that is long enough, not too long,
+        /// accepted and without a break, by sustained difficulty (see <see cref="StepRates.Sustained"/>) and length. The best one, then the best one away from it, and so on.
         /// </summary>
-        public const double MINIMUM_TRIMMED_SHARE = 0.8;
-
-        // OSU SR: trimFloor is the skillset's minimum purity, to trim edges that are below it (see trimEdges), or null to keep the window's edges (mixed parts).
-        private IReadOnlyList<MapSegment> search(SkillsetProfile profile, Skillset skillset, SkillsetSums own, IReadOnlyList<double> lengths, int maxSegments,
-                                                 Func<int, int, bool> accepts, bool isLong, bool isMixed, double? trimFloor)
+        /// <remarks>
+        /// OSU SR: this used to try windows of 10, 15 and 20 s from every note, then cut their edges and move them to the bars. What is scored and accepted is now exactly
+        /// what is found: nothing moves an edge afterwards.
+        /// </remarks>
+        private IReadOnlyList<MapSegment> search(SkillsetProfile profile, Skillset skillset, SkillsetSums own, (double Minimum, double Maximum) length, int maxSegments,
+                                                 Func<int, int, bool> accepts, bool isLong, bool isMixed)
         {
             var objects = profile.Objects;
             var sums = sumsOf(profile);
-            var candidates = new List<(int First, int Last, double Length, double Score)>();
+            var grid = gridOf(profile);
+            var candidates = new List<(int First, int Last, double Length, double Sustained, double Score)>();
+            var rates = grid.RatesOf(own);
 
-            foreach (double length in lengths)
+            if (grid.Edges.Count < 2)
+                return Array.Empty<MapSegment>();
+
+            // A map shorter than the minimum is a part of its own (not a long one).
+            double minimum = isLong ? length.Minimum : Math.Min(length.Minimum, grid.Edges[^1] - grid.Edges[0]);
+
+            // From the first note to the last, a part may be a step short of that (a phrase that stops before its last bar line), not more: a stretch that goes on into a break is no part.
+            double shortest = minimum - grid.LongestStep - 1;
+
+            for (int from = 0; from < grid.Edges.Count; from++)
             {
-                int last = 0;
-
-                for (int first = 0; first < objects.Count; first++)
+                for (int to = from + 1; to < grid.Edges.Count; to++)
                 {
-                    last = Math.Max(last, first);
+                    double span = grid.Edges[to] - grid.Edges[from];
 
-                    while (last + 1 < objects.Count && objects[last + 1].StartTime - objects[first].StartTime <= length)
-                        last++;
+                    if (span > length.Maximum + 1)
+                        break;
 
-                    if (own.Matching(first, last) < MinimumMatchingObjects || !accepts(first, last))
+                    if (span < minimum - 1)
                         continue;
 
-                    // Slightly favour longer windows, so a long pure part isn't cut into its densest 10 seconds.
-                    double score = own.Score(first, last, length) * Math.Pow(length / 20_000, 0.3);
-                    candidates.Add((first, last, length, score));
+                    var (first, last) = grid.ObjectsBetween(from, to);
+
+                    if (last < first || own.Matching(first, last) < MinimumMatchingObjects || objects[last].StartTime - objects[first].StartTime < shortest)
+                        continue;
+
+                    if (grid.HasBreak(first, last) || !accepts(first, last))
+                        continue;
+
+                    double sustained = rates.Sustained(from, to) * (1 - grid.DeadTime(first, last) / span);
+                    double score = sustained * own.Share(first, last) * Math.Pow(span / 20_000, LENGTH_EXPONENT);
+                    candidates.Add((first, last, span, sustained, score));
                 }
             }
 
             var picked = new List<MapSegment>();
+            double best = 0;
 
-            foreach (var (first, last, length, score) in candidates.OrderByDescending(c => c.Score))
+            // (Two stretches can have the same objects, or the same score in a map that repeats itself: the first one of the map.)
+            foreach (var (first, last, span, sustained, score) in candidates.OrderByDescending(c => c.Score).ThenBy(c => c.First).ThenBy(c => c.Last))
             {
                 if (picked.Count >= maxSegments)
                     break;
 
-                var segment = createSegment(first, last, length, score);
+                if (picked.Count == 0)
+                    best = sustained;
+                else if (sustained < best * MINIMUM_OF_BEST)
+                    continue;
+
+                var segment = createSegment(first, last, span, score);
 
                 if (picked.Any(p => segment.StartTime < p.EndTime + MinimumGap && p.StartTime < segment.EndTime + MinimumGap))
                     continue;
@@ -598,18 +639,10 @@ namespace osu.Game.Rulesets.Osu.OsuSR
 
             return picked;
 
-            MapSegment createSegment(int first, int last, double length, double score)
+            MapSegment createSegment(int first, int last, double span, double score)
             {
-                var scores = sums.ToDictionary(p => p.Key, p => p.Value.Score(first, last, length));
+                var scores = sums.ToDictionary(p => p.Key, p => p.Value.Score(first, last, span));
                 scores[skillset] = score;
-
-                // OSU SR: the window is cut around the skillset's notes (a burst part starts and ends with bursts), then snapped to the bars as far as it stays pure enough.
-                // Its purity is the one of what is played: it used to be the window's, before snapping added notes around it.
-                if (trimFloor is double floor)
-                    (first, last) = trimEdges(own, first, last, floor, lengths.Min() * MINIMUM_TRIMMED_SHARE);
-
-                if (SnapToBars && profile.Beatmap != null)
-                    (first, last) = snapToBars(profile, first, last, accepts);
 
                 return new MapSegment
                 {
@@ -868,100 +901,196 @@ namespace osu.Game.Rulesets.Osu.OsuSR
             return timingPoint.Time + Math.Floor((latest - timingPoint.Time) / unit + 1e-6) * unit;
         }
 
+        private static readonly ConditionalWeakTable<SkillsetProfile, PhraseGrid> grid_cache = new ConditionalWeakTable<SkillsetProfile, PhraseGrid>();
+        private static readonly ConditionalWeakTable<SkillsetProfile, PhraseGrid> plain_grid_cache = new ConditionalWeakTable<SkillsetProfile, PhraseGrid>();
+
+        private PhraseGrid gridOf(SkillsetProfile profile)
+            => SnapToBars && profile.Beatmap != null
+                ? grid_cache.GetValue(profile, p => new PhraseGrid(p, p.Beatmap!.ControlPointInfo))
+                : plain_grid_cache.GetValue(profile, p => new PhraseGrid(p, null));
+
         /// <summary>
-        /// Cuts the edges of a window that hold little of its skillset: notes that don't match it, then, while that leaves at least <paramref name="minimumLength"/> ms
-        /// and the window's matching notes, edge blocks (a run of matching notes and the non-matching ones after it, towards the inside) whose own share is under
-        /// <paramref name="floor"/>. A lone burst at the edge of a part of bursts, after seconds of jumps, goes; a part as pure all along stays as it is.
+        /// The times a map's segments can start and end at: its bar lines, or every second without timing. Made once per map.
         /// </summary>
-        private (int First, int Last) trimEdges(SkillsetSums own, int first, int last, double floor, double minimumLength)
+        private class PhraseGrid
         {
-            var objects = own.Objects;
-            bool changed = true;
+            /// <summary>Bars are doubled, or halved, for the steps of the grid to be about this long (ms) at least, whatever the tempo.</summary>
+            private const double minimum_step = 1_000;
 
-            while (changed)
+            private const double maximum_step = 2_500;
+
+            /// <summary>An object this close (ms) to an edge is on it.</summary>
+            private const double leniency = 5;
+
+            private readonly IReadOnlyList<HitObject> objects;
+
+            /// <summary>The first object at or after each edge.</summary>
+            private readonly int[] firstAt;
+
+            /// <summary>The last object at or before each edge. A segment ends with the note on its last bar line, a downbeat.</summary>
+            private readonly int[] lastAt;
+
+            private readonly double[] dead;
+            private readonly int[] breaks;
+
+            /// <summary>In ms, in order.</summary>
+            public IReadOnlyList<double> Edges { get; }
+
+            public double LongestStep { get; }
+
+            public PhraseGrid(SkillsetProfile profile, ControlPointInfo? timing)
             {
-                changed = false;
+                objects = profile.Objects;
+                Edges = objects.Count == 0 ? Array.Empty<double>() : edgesOf(objects[0].StartTime, objects[^1].StartTime, timing);
+                LongestStep = Edges.Count < 2 ? 0 : Math.Min(maximum_step, Edges.Zip(Edges.Skip(1), (a, b) => b - a).Max());
 
-                while (first < last && !own.Matches(first) && longEnough(first + 1, last))
+                firstAt = new int[Edges.Count];
+                lastAt = new int[Edges.Count];
+
+                for (int e = 0, first = 0, last = -1; e < Edges.Count; e++)
                 {
-                    first++;
-                    changed = true;
+                    while (first < objects.Count && objects[first].StartTime < Edges[e] - leniency)
+                        first++;
+
+                    while (last + 1 < objects.Count && objects[last + 1].StartTime <= Edges[e] + leniency)
+                        last++;
+
+                    firstAt[e] = first;
+                    lastAt[e] = last;
                 }
 
-                while (last > first && !own.Matches(last) && longEnough(first, last - 1))
+                dead = new double[Math.Max(1, objects.Count)];
+                breaks = new int[dead.Length];
+
+                for (int i = 1; i < objects.Count; i++)
                 {
-                    last--;
-                    changed = true;
-                }
-
-                // The leading block: matching notes, then the non-matching ones up to the next matching note.
-                int blockEnd = first;
-                while (blockEnd < last && own.Matches(blockEnd))
-                    blockEnd++;
-                while (blockEnd < last && !own.Matches(blockEnd))
-                    blockEnd++;
-
-                if (blockEnd < last && own.Purity(first, blockEnd - 1) < floor && keeps(blockEnd, last))
-                {
-                    first = blockEnd;
-                    changed = true;
-                }
-
-                int blockStart = last;
-                while (blockStart > first && own.Matches(blockStart))
-                    blockStart--;
-                while (blockStart > first && !own.Matches(blockStart))
-                    blockStart--;
-
-                if (blockStart > first && own.Purity(blockStart + 1, last) < floor && keeps(first, blockStart))
-                {
-                    last = blockStart;
-                    changed = true;
+                    double gap = objects[i].StartTime - objects[i - 1].GetEndTime();
+                    dead[i] = dead[i - 1] + Math.Max(0, gap - DEAD_GAP);
+                    breaks[i] = breaks[i - 1] + (gap >= BREAK_GAP ? 1 : 0);
                 }
             }
 
-            return (first, last);
+            public (int First, int Last) ObjectsBetween(int from, int to) => (firstAt[from], lastAt[to]);
 
-            bool longEnough(int from, int to) => objects[to].GetEndTime() - objects[from].StartTime >= minimumLength;
+            /// <summary>How long (ms) nothing happens between two objects, over <see cref="DEAD_GAP"/> each time.</summary>
+            public double DeadTime(int first, int last) => dead[last] - dead[first];
 
-            bool keeps(int from, int to) => longEnough(from, to) && own.Matching(from, to) >= MinimumMatchingObjects;
+            public bool HasBreak(int first, int last) => breaks[last] > breaks[first];
+
+            private static List<double> edgesOf(double start, double end, ControlPointInfo? timing)
+            {
+                var edges = new List<double>();
+                var points = timing?.TimingPoints ?? (IReadOnlyList<TimingControlPoint>)Array.Empty<TimingControlPoint>();
+
+                // The tempo of the first object, then each one until the next. (The first timing point goes for what is before it too.)
+                int index = 0;
+                while (index + 1 < points.Count && points[index + 1].Time <= start)
+                    index++;
+
+                double from = start;
+
+                while (true)
+                {
+                    double until = index + 1 < points.Count ? Math.Min(points[index + 1].Time, end) : end;
+                    double origin = start;
+                    double step = minimum_step;
+
+                    if (index < points.Count && points[index].BeatLength > 0)
+                    {
+                        origin = points[index].Time;
+                        step = stepOf(points[index]);
+                    }
+
+                    // From the line at or before the first object to the line at or after the last one.
+                    for (double line = origin + Math.Floor((from - origin) / step + 1e-6) * step;; line += step)
+                    {
+                        bool isLast = until >= end;
+
+                        if (isLast ? line >= until + step - 1e-3 : line >= until - 1e-3)
+                            break;
+
+                        // Tempo changes in the middle of a bar start a new one: lines too close to each other don't make a step. The new tempo's line stays.
+                        if (edges.Count > 0 && line - edges[^1] < minimum_step / 2)
+                        {
+                            if (line <= edges[^1] || line != origin)
+                                continue;
+
+                            edges.RemoveAt(edges.Count - 1);
+                        }
+
+                        edges.Add(line);
+                    }
+
+                    if (until >= end)
+                        return edges;
+
+                    from = until;
+                    index++;
+                }
+            }
+
+            private static double stepOf(TimingControlPoint point)
+            {
+                double step = point.BeatLength * point.TimeSignature.Numerator;
+
+                while (step < minimum_step)
+                    step *= 2;
+
+                // Slow maps have very long bars: half bars, then beats.
+                while (step > maximum_step && step / 2 >= point.BeatLength * 0.99)
+                    step /= 2;
+
+                return step;
+            }
+
+            /// <summary>The difficulty per second of a skillset's notes in each step of the grid.</summary>
+            public StepRates RatesOf(SkillsetSums sums)
+            {
+                double[] rates = new double[Math.Max(0, Edges.Count - 1)];
+
+                for (int e = 0; e < rates.Length; e++)
+                {
+                    // (A note on an edge belongs to the step that starts there.)
+                    int first = firstAt[e];
+                    int last = firstAt[e + 1] - 1;
+                    rates[e] = last < first ? 0 : sums.Difficulty(first, last) / ((Edges[e + 1] - Edges[e]) / 1000);
+                }
+
+                return new StepRates(Edges, rates);
+            }
         }
 
-        /// <summary>
-        /// Moves the first object back to the start of its bar, and the last object forward to the next bar line (included, so the segment ends on a downbeat),
-        /// one object at a time while the part is still accepted.
-        /// </summary>
-        private (int First, int Last) snapToBars(SkillsetProfile profile, int first, int last, Func<int, int, bool> accepts)
+        /// <summary>Prefix sums of a skillset's difficulty per second along the grid.</summary>
+        private class StepRates
         {
-            const double leniency = 5;
-            var objects = profile.Objects;
-            var controlPoints = profile.Beatmap!.ControlPointInfo;
+            private readonly IReadOnlyList<double> edges;
+            private readonly double[] sum;
+            private readonly double[] squares;
 
-            double firstStart = objects[first].StartTime;
-            double barStart = Math.Max(barLine(firstStart, false), firstStart - MaximumSnap);
-
-            while (first > 0 && objects[first - 1].StartTime >= barStart - leniency && accepts(first - 1, last))
-                first--;
-
-            double lastEnd = objects[last].GetEndTime();
-            double barEnd = Math.Min(barLine(lastEnd, true), lastEnd + MaximumSnap);
-
-            while (last + 1 < objects.Count && objects[last + 1].StartTime <= barEnd + leniency && accepts(first, last + 1))
-                last++;
-
-            return (first, last);
-
-            double barLine(double time, bool next)
+            public StepRates(IReadOnlyList<double> edges, double[] rates)
             {
-                var timingPoint = controlPoints.TimingPointAt(time);
-                double barLength = timingPoint.BeatLength * timingPoint.TimeSignature.Numerator;
+                this.edges = edges;
+                sum = new double[rates.Length + 1];
+                squares = new double[rates.Length + 1];
 
-                if (barLength <= 0)
-                    return time;
+                for (int i = 0; i < rates.Length; i++)
+                {
+                    double length = edges[i + 1] - edges[i];
+                    sum[i + 1] = sum[i] + rates[i] * length;
+                    squares[i + 1] = squares[i] + rates[i] * rates[i] * length;
+                }
+            }
 
-                double bars = (time - timingPoint.Time) / barLength;
-                double index = next ? Math.Ceiling(bars - 1e-6) : Math.Floor(bars + 1e-6);
-                return timingPoint.Time + index * barLength;
+            /// <summary>
+            /// The difficulty per second between two edges, less when it is uneven: the mean, times the mean over the root mean square (1 when every step is as hard,
+            /// 0.7 when half of them have nothing). Ten hard seconds beat one very hard bar in ten seconds with as much in all.
+            /// </summary>
+            public double Sustained(int from, int to)
+            {
+                double length = edges[to] - edges[from];
+                double mean = (sum[to] - sum[from]) / length;
+                double square = (squares[to] - squares[from]) / length;
+                return square > 1e-12 && mean > 0 ? mean * Math.Min(1, mean / Math.Sqrt(square)) : 0;
             }
         }
 
@@ -1021,6 +1150,9 @@ namespace osu.Game.Rulesets.Osu.OsuSR
                 return total > 1e-9 ? Math.Clamp((matchingLoad[last + 1] - matchingLoad[first]) / total, 0, 1) : Purity(first, last);
             }
 
+            /// <summary>Difficulty of the matching notes.</summary>
+            public double Difficulty(int first, int last) => difficulty[last + 1] - difficulty[first];
+
             /// <summary>
             /// How much of a part is the skillset: the lower of its share of the notes (<see cref="Purity"/>) and of the difficulty (<see cref="WeightedShare"/>).
             /// </summary>
@@ -1036,7 +1168,7 @@ namespace osu.Game.Rulesets.Osu.OsuSR
             {
                 // Divide by the full window length rather than the actual span, so that sparse windows don't get inflated scores.
                 double seconds = Math.Max(length, objects[last].StartTime - objects[first].StartTime) / 1000;
-                return (difficulty[last + 1] - difficulty[first]) / seconds * Share(first, last);
+                return Difficulty(first, last) / seconds * Share(first, last);
             }
         }
 
@@ -1076,10 +1208,13 @@ namespace osu.Game.Rulesets.Osu.OsuSR
 
                 var aim = skills.OfType<Aim>().Single(a => a.IncludeSliders).GetObjectDifficulties();
                 var aimNoSliders = skills.OfType<Aim>().Single(a => !a.IncludeSliders).GetObjectDifficulties();
-                var speed = skills.OfType<Speed>().Single().GetObjectDifficulties();
                 var reading = skills.OfType<Reading>().Single().GetObjectDifficulties();
 
                 var notes = PatternClassifier.Classify(playableBeatmap, objects);
+
+                // OSU SR: the notes' own difficulty, not lazer's strain: that one takes seconds to build up, which made the first bars of a stream look easier than the rest of it
+                // (and cut them off).
+                var speed = recorder.Speed;
 
                 double[] snapOrFlow = recorder.Snap.Select((snap, i) => Math.Max(snap, recorder.Flow[i])).ToArray();
 
@@ -1093,7 +1228,7 @@ namespace osu.Game.Rulesets.Osu.OsuSR
                     // Alt is tapping, and flowing aim at that speed.
                     [Skillset.Alt] = speed.Select((s, i) => s + recorder.Flow[i]).ToArray(),
                     [Skillset.FingerControl] = speed.Select((s, i) => s * recorder.Rhythm[i]).ToArray(),
-                    [Skillset.Tech] = aim.Select((a, i) => a * recorder.Rhythm[i]).ToArray(),
+                    [Skillset.Tech] = recorder.Aim.Select((a, i) => a * recorder.Rhythm[i]).ToArray(),
                     [Skillset.Sliders] = aim.Select((a, i) => Math.Max(0, a - aimNoSliders[i])).ToArray(),
                     // Low AR is chosen by how hard it is to read, not by how hard its notes are.
                     [Skillset.LowAr] = reading,
@@ -1113,6 +1248,11 @@ namespace osu.Game.Rulesets.Osu.OsuSR
             public readonly List<double> Flow = new List<double>();
             public readonly List<double> Agility = new List<double>();
             public readonly List<double> Rhythm = new List<double>();
+
+            /// <summary>Aim and tapping difficulty of each note, as the skills have them but without strains: a note's own, not what the notes before it add.</summary>
+            public readonly List<double> Aim = new List<double>();
+
+            public readonly List<double> Speed = new List<double>();
             public readonly List<double> Overall = new List<double>();
 
             public ObjectRecorder(Mod[] mods)
@@ -1135,11 +1275,15 @@ namespace osu.Game.Rulesets.Osu.OsuSR
                 Agility.Add(agility);
                 Rhythm.Add(rhythm);
 
-                // The whole note, whatever its skillset: aimed the easier way (snapped or flowed, as the aim skill has it), plus tapped. Without the strains,
-                // which would give an easy note the difficulty of the hard ones before it.
-                double aim = Math.Min(DiffUtils.Norm(1.2, snap, agility), flow) * 1.12;
-                double speed = SpeedEvaluator.EvaluateDifficultyOf(current) * rhythm * 1.16;
-                Overall.Add(DiffUtils.Norm(1.1, finite(aim), finite(speed)));
+                // Aimed the easier way (snapped or flowed), which the aim skill does with a smooth step.
+                double aim = finite(Math.Min(DiffUtils.Norm(1.2, snap, agility), flow) * 1.12);
+                double speed = finite(SpeedEvaluator.EvaluateDifficultyOf(current) * rhythm * 1.16);
+
+                Aim.Add(aim);
+                Speed.Add(speed);
+
+                // The whole note, whatever its skillset. (Strains would give an easy note the difficulty of the hard ones before it.)
+                Overall.Add(DiffUtils.Norm(1.1, aim, speed));
                 return 0;
             }
 

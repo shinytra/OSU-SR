@@ -22,7 +22,7 @@ namespace osu.Game.Tests.Visual.OsuSR
         // Short segments so a full segment plays within the test's timeouts.
         private readonly SkillsetSegmentFinder finder = new SkillsetSegmentFinder
         {
-            SegmentLengths = new[] { 2000.0 },
+            SegmentLength = (2000, 2000),
             LeadIn = 500,
             MinimumGap = 0,
             SnapToBars = false,
