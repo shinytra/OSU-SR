@@ -175,10 +175,10 @@ namespace osu.Game.Rulesets.Osu.Tests.OsuSR
         [Test]
         public void TestMinimumLengthAndCap()
         {
-            // Passages of about 5 s of alt, with breaks between them.
+            // Passages of about 5 s of alt (under the 6 s of an alt section), with breaks between them.
             var objects = new List<HitObject>();
             for (int i = 0; i < 6; i++)
-                objects.AddRange(Enumerable.Range(0, 40).Select(n => alt(i * 12_000 + n * beat / 2, n)));
+                objects.AddRange(Enumerable.Range(0, 32).Select(n => alt(i * 12_000 + n * beat / 2, n)));
 
             var profile = new SkillsetSegmentFinder().Analyse(createBeatmap(objects));
             Assert.That(new SkillsetSegmentFinder().FindSegments(profile, Skillset.Alt), Is.Empty);

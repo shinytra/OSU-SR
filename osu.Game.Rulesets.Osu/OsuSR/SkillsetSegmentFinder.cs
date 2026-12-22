@@ -29,6 +29,9 @@ namespace osu.Game.Rulesets.Osu.OsuSR
         /// <summary>Shortest and longest (ms, map time) a segment can be. In between, it lasts as long as the pattern does (see <see cref="LENGTH_EXPONENT"/>).</summary>
         public (double Minimum, double Maximum) SegmentLength { get; init; } = (8_000, 30_000);
 
+        /// <summary>Shortest regular alt section (ms).</summary>
+        public const double ALT_MINIMUM_LENGTH = 6_000;
+
         /// <summary>Shortest and longest (ms, map time) a long streams segment can be (the endurance option of <see cref="Skillset.Streams"/>).</summary>
         public (double Minimum, double Maximum) LongSegmentLength { get; init; } = (20_000, 30_000);
 
@@ -217,6 +220,10 @@ namespace osu.Game.Rulesets.Osu.OsuSR
                 return Array.Empty<FoundSection>();
 
             var length = SegmentLength;
+
+            // OSU SR: alt passages are short (a few bars of slow stream between other patterns): 8 s left maps out (15 maps with regular alt at 6 s, 10 at 8 s, on lucas's library).
+            if (skillset == Skillset.Alt)
+                length.Minimum = ALT_MINIMUM_LENGTH;
 
             if (Tuning.MinimumLength(skillset) is double minimum)
                 length.Minimum = minimum;

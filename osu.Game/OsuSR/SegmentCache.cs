@@ -33,8 +33,9 @@ namespace osu.Game.OsuSR
         /// 13: note labels that one note a bit off doesn't change; parts of 8 to 30 s from bar line to bar line, as long as their pattern lasts, by sustained difficulty;
         /// mostly their skillset in difficulty too.
         /// 14: more alt; at most <see cref="SkillsetCombinations.MAX_SECTIONS_PER_MAP"/> different sections per map, chosen among those of every skillset.
+        /// 15: alt sections from 6 s (SkillsetSegmentFinder.ALT_MINIMUM_LENGTH).
         /// </remarks>
-        public const int VERSION = 14;
+        public const int VERSION = 15;
 
         private const string directory = "osu-sr";
         private const string cache_file = "segment-cache.json";
