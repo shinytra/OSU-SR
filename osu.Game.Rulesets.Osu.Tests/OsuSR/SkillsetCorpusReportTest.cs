@@ -285,6 +285,10 @@ namespace osu.Game.Rulesets.Osu.Tests.OsuSR
             sb.AppendLine($"Sections: {listed} listed, {unique.Count} unique (same first and last object: found for several skillsets)");
             sb.AppendLine();
 
+            var perMap = reports.GroupBy(m => m.Segments.Select(s => s.Section).Distinct().Count()).OrderBy(g => g.Key).Select(g => $"{g.Key}:{g.Count()}");
+            sb.AppendLine($"Unique sections per map (sections:maps, at most {SkillsetCombinations.MAX_SECTIONS_PER_MAP}): {string.Join(' ', perMap)}");
+            sb.AppendLine();
+
             var ratios = unique.Where(s => s.Segment.MapRatio != null).Select(s => s.Segment.MapRatio!.Value).OrderBy(v => v).ToList();
             var hardest = unique.Where(s => s.Segment.MapRatio != null).GroupBy(s => s.Map).Select(g => g.Max(s => s.Segment.MapRatio!.Value)).OrderBy(v => v).ToList();
             sb.AppendLine($"Section ★ / map ★ (unique sections): p10 {f(percentile(ratios, 0.1))}, median {f(percentile(ratios, 0.5))}, p90 {f(percentile(ratios, 0.9))}, max {f(percentile(ratios, 1))}");
@@ -369,8 +373,46 @@ namespace osu.Game.Rulesets.Osu.Tests.OsuSR
                 reports, s => s.Mixed ? double.PositiveInfinity : s.Purity - s.RequiredPurity);
             appendWorst(sb, "Top 10 sections by lowest own share (share of the section's notes matching its skillset)",
                 reports, s => s.OwnShare);
+            appendAltExamples(sb, reports);
 
             return sb.ToString();
+        }
+
+        /// <summary>Alt sections to go and look at in the game: the scarcest skillset, and the one most easily mistaken (for jumps, or for nothing at all).</summary>
+        private static void appendAltExamples(StringBuilder sb, List<mapReport> reports)
+        {
+            const int examples = 25;
+            const string alt = nameof(Skillset.Alt);
+            const string jumps = nameof(Skillset.Jumps);
+
+            // One section per map before a second one of any (the same map may be there several times, as other files), regular ones before the ones for combos.
+            var sections = reports.SelectMany(m => m.Segments.Where(s => s.Skillset == alt)
+                                                    .OrderBy(s => s.Mixed).ThenByDescending(s => s.StarRating ?? 0).ThenBy(s => s.Start)
+                                                    .Select((s, i) => (Map: m, Segment: s, Rank: i)))
+                                  .OrderBy(x => x.Segment.Mixed).ThenBy(x => x.Rank).ThenBy(x => x.Map.Map, StringComparer.Ordinal)
+                                  .ToList();
+            var regular = sections.Where(x => !x.Segment.Mixed).ToList();
+
+            sb.AppendLine();
+            sb.AppendLine("## Alt examples");
+            sb.AppendLine();
+            sb.AppendLine($"{Math.Min(examples, sections.Count)} of {sections.Count} alt sections ({regular.Count} regular on {regular.Select(x => x.Map).Distinct().Count()} maps). Times are those of the first and last notes.");
+
+            if (regular.Count > 0)
+            {
+                sb.AppendLine($"Jumps in the regular ones: {f(regular.Average(x => x.Segment.Shares[jumps]), "P1")} of the notes on average, {f(regular.Max(x => x.Segment.Shares[jumps]), "P1")} at most "
+                              + $"(limit {f(SkillsetCombinations.ALT_MAX_JUMP_SHARE, "P0")}).");
+            }
+
+            sb.AppendLine();
+            sb.AppendLine("| Map | Time (s) | Alt | Jumps | ★ | Kind |");
+            sb.AppendLine("|---|---|---|---|---|---|");
+
+            foreach (var (map, s, _) in sections.Take(examples))
+            {
+                string name = $"{map.Title} [{map.Version}]".Replace("|", "\\|");
+                sb.AppendLine($"| {name} | {f(s.FirstObject / 1000, "0.0")}-{f(s.End / 1000, "0.0")} | {f(s.Shares[alt], "P0")} | {f(s.Shares[jumps], "P0")} | {f(s.StarRating ?? double.NaN, "0.00")} | {(s.Mixed ? "combo" : "regular")} |");
+            }
         }
 
         private static void appendWorst(StringBuilder sb, string title, List<mapReport> reports, Func<segmentReport, double> key)
