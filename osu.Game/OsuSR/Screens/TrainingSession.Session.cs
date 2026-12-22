@@ -1,0 +1,235 @@
+// Copyright (c) ppy Pty Ltd <contact@ppy.sh>. Licensed under the MIT Licence.
+// See the LICENCE file in the repository root for full licence text.
+
+using System;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using osu.Framework.Audio;
+using osu.Framework.Extensions;
+using osu.Framework.Graphics;
+using osu.Framework.Logging;
+using osu.Framework.Screens;
+using osu.Framework.Threading;
+using osu.Game.Beatmaps;
+using osu.Game.OsuSR.Versus;
+using osu.Game.Rulesets.Mods;
+using osu.Game.Screens.Backgrounds;
+
+namespace osu.Game.OsuSR.Screens
+{
+    public partial class TrainingSession
+    {
+        /// <summary>
+        /// Starts the session with the current star range (same as pressing the start button).
+        /// </summary>
+        public void StartSession() => startSession();
+
+        private void startSession()
+        {
+            if (running || SelectedSkillsets.Length == 0)
+                return;
+
+            // Mods changed a moment ago are only applied to the search (and the index) after a delay: starting now must not use the old ones.
+            if (reindexSchedule is { Completed: false, Cancelled: false })
+            {
+                reindexSchedule.Cancel();
+                applyMods();
+                startIndexing();
+            }
+
+            running = true;
+            Volatile.Write(ref sessionRunning, true);
+            results.Clear();
+            startedSkillsets.Clear();
+            playHistory.Clear();
+            currentBeatmapId = null;
+            currentBpm = null;
+            lastResultText.Text = string.Empty;
+            sessionClock.Restart();
+            setupPanel.FadeOut(200);
+
+            if (SeriesMode.Value || versus is { Role: VersusRole.Host })
+                startSeries();
+            else
+                prepareNextSegment();
+        }
+
+        private void saveSegmentCache() => Task.Run(segmentCache.Save);
+
+        private void stopSession(string? summary = null)
+        {
+            saveSegmentCache();
+            running = false;
+            Volatile.Write(ref sessionRunning, false);
+            preparationCancellation?.Cancel();
+            pendingVersusStart = null;
+            versusPlaying = false;
+
+            if (versusMods != null)
+            {
+                versusMods = null;
+                applyMods();
+            }
+
+            versusConfig = null;
+            draftSkillsets = null;
+            restoreMods();
+            restoreVolume();
+            countdownText.FadeOut(200);
+            setupPanel.FadeIn(200);
+            statusText.Text = string.Join("\n", new[] { summary ?? (results.Count > 0 ? "Session terminée." : string.Empty) }.Concat(SessionSummary.Build(results)).Where(l => l.Length > 0));
+        }
+
+        /// <summary>Series fade the music out and in, so the volume has to be put back for the menus.</summary>
+        private void restoreVolume() => musicController.CurrentTrack.VolumeTo(1);
+
+        private void restoreMods()
+        {
+            if (!Mods.Disabled)
+                Mods.Value = previousMods;
+        }
+
+        private void prepareNextSegment()
+        {
+            preparationCancellation?.Cancel();
+            var cancellation = preparationCancellation = new CancellationTokenSource();
+
+            statusText.Text = "Recherche du prochain passage…";
+
+            var search = searchNextSegment(cancellation.Token);
+            search.ContinueWith(_ => Schedule(() => handleSearchResult(search, cancellation)), TaskContinuationOptions.None);
+        }
+
+        /// <summary>
+        /// Starts looking for the segment that follows the one being started, on a background thread.
+        /// </summary>
+        private Task<(WorkingBeatmap Beatmap, MapSegment Segment)?> searchNextSegment(CancellationToken cancellationToken)
+        {
+            double min = MinimumStars.Value;
+            double max = MaximumStars.Value;
+            var skillsets = SelectedSkillsets;
+            bool preferTagged = PreferTaggedMaps.Value;
+            double? previousBpm = MatchBpm.Value ? currentBpm : null;
+            var recent = startedSkillsets.ToArray();
+            var history = playHistory.Snapshot();
+            var wantedDuration = duration;
+            var request = currentRequest;
+
+            return Task.Run(() =>
+            {
+                var found = findNextSegment(loadPool(skillsets, min, max, preferTagged, IncludeUnknownStatus.Value), request, previousBpm, history, recent, cancellationToken);
+
+                if (found is not { } part)
+                    return found;
+
+                // A part shorter than the wanted minimum gets more of its build-up and of what follows.
+                double missing = wantedDuration.Missing(part.Segment);
+
+                if (missing <= 0)
+                    return found;
+
+                return (part.Beatmap, finder.ExtendSegment(part.Beatmap, part.Segment, missing * 0.6, missing * 0.4, cancellationToken));
+            }, cancellationToken);
+        }
+
+        private void handleSearchResult(Task<(WorkingBeatmap Beatmap, MapSegment Segment)?> search, CancellationTokenSource cancellation)
+        {
+            if (cancellation.IsCancellationRequested || !running)
+                return;
+
+            if (search.IsFaulted)
+            {
+                Logger.Error(search.Exception, "OSU SR: failed to prepare the next segment");
+                statusText.Text = "Erreur pendant la recherche d'un passage (voir les logs).";
+                stopSession();
+                return;
+            }
+
+            if (search.GetResultSafely() == null)
+            {
+                statusText.Text = describeEmptyPool();
+                stopSession();
+                return;
+            }
+
+            var next = search.GetResultSafely()!.Value;
+            startSegment(next.Beatmap, next.Segment);
+        }
+
+        /// <param name="working">The map to play.</param>
+        /// <param name="segment">The segment to play.</param>
+        private void startSegment(WorkingBeatmap working, MapSegment segment)
+        {
+            currentBeatmapId = segment.BeatmapID;
+            currentBpm = working.BeatmapInfo.BPM;
+            startedSkillsets.Add(segment.Skillset);
+
+            if (segment.BeatmapID is Guid played)
+                playHistory.Add(played, segment);
+
+            Ruleset.Value = osuRuleset;
+            Beatmap.Value = working;
+            Mods.Value = new[]
+            {
+                finder.CreateSegmentMod(segment),
+                osuRuleset.CreateInstance().CreateMod<ModNoFail>()!,
+            }.Concat(playedMods).ToArray();
+
+            ApplyToBackground(b => ((BackgroundScreenBeatmap)b).Beatmap = working);
+
+            var info = working.BeatmapInfo;
+            statusText.Text = $"{segment.Skillset.GetDescription()}  ·  {info.Metadata.Artist} - {info.Metadata.Title} [{info.DifficultyName}] (passage {SkillsetWeights.SectionStars(segment):N2}★, map {info.StarRating:N2}★)"
+                              + tagsText(segment.Skillset, info)
+                              + $"  ·  {formatTime(segment.FirstObjectTime)} – {formatTime(segment.EndTime)}";
+
+            // Fade the next map's music in from just before the segment, so the transition is continuous.
+            double previewStart = Math.Max(0, segment.StartTime - COUNTDOWN_DURATION);
+            musicController.SeekTo(previewStart);
+            musicController.Play();
+            musicController.CurrentTrack.VolumeTo(0).Then().VolumeTo(1, COUNTDOWN_DURATION, Easing.OutQuad);
+
+            var player = new SegmentPlayer(segment);
+            bool loaded = false;
+            bool countdownDone = false;
+
+            LoadComponentAsync(player, _ =>
+            {
+                loaded = true;
+                pushWhenReady();
+            });
+
+            countdownText.FadeIn(100);
+
+            for (int i = 0; i < 3; i++)
+            {
+                int number = 3 - i;
+                Scheduler.AddDelayed(() => countdownText.Text = number.ToString(), i * COUNTDOWN_DURATION / 3);
+            }
+
+            Scheduler.AddDelayed(() =>
+            {
+                countdownDone = true;
+                pushWhenReady();
+            }, COUNTDOWN_DURATION);
+
+            void pushWhenReady()
+            {
+                if (!loaded || !countdownDone || !running || !this.IsCurrentScreen())
+                    return;
+
+                countdownText.FadeOut(100);
+                currentPlayer = player;
+                this.Push(player);
+            }
+        }
+
+        private static string tagsText(Skillset skillset, BeatmapInfo info)
+        {
+            var tags = SkillsetTags.MatchingTags(skillset, info.Metadata.UserTags).ToList();
+            return tags.Count == 0 ? string.Empty : $"  ·  tags osu! : {string.Join(", ", tags)}";
+        }
+
+        private static string formatTime(double ms) => TimeSpan.FromMilliseconds(ms).ToString(@"m\:ss");
+    }
+}
