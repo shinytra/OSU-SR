@@ -62,7 +62,7 @@ namespace osu.Game.Rulesets.Osu.Tests.OsuSR
             Assert.That(segments, Has.Count.LessThanOrEqualTo(3));
             Assert.That(segments.Select(s => s.Score), Is.Ordered.Descending);
 
-            double mapEnd = profile.Objects.Max(o => o.GetEndTime());
+            double mapEnd = profile.Objects.Max(o => o.EndTime);
 
             foreach (var segment in segments)
             {
@@ -1022,7 +1022,7 @@ namespace osu.Game.Rulesets.Osu.Tests.OsuSR
                 if (segment.FirstObjectTime > profile.Objects[0].StartTime)
                     Assert.That(offBar(segment.FirstObjectTime), Is.EqualTo(0).Within(1));
 
-                if (segment.EndTime < profile.Objects[^1].GetEndTime())
+                if (segment.EndTime < profile.Objects[^1].EndTime)
                     Assert.That(offBar(segment.EndTime), Is.EqualTo(0).Within(1));
 
                 // Playback starts on a bar line too, with a lead-in of at least 1.5 s, so the music is in phase with the notes.

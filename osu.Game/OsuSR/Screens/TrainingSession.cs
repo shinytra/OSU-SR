@@ -238,7 +238,6 @@ namespace osu.Game.OsuSR.Screens
         private Thread? indexThread;
         private ScheduledDelegate? reindexSchedule;
         private long realmTicks;
-        private long loadTicks;
         private OsuSpriteText lastResultText = null!;
         private OsuSpriteText countdownText = null!;
 
@@ -290,6 +289,7 @@ namespace osu.Game.OsuSR.Screens
             finder.Weights = weights;
             weightsSignature = weights.Signature;
             baseCache = new SegmentCache(storage);
+            finder.Cache = new AnalysisCache(storage);
             // The setup of the last session (skillsets, range, mods, series options) is restored, and kept whenever something changes.
             settings = SessionSettings.Load(storage, versusScreen ? SessionSettings.VERSUS_FILE : SessionSettings.DEFAULT_FILE);
             MinimumStars.Value = settings.MinimumStars;
@@ -1714,11 +1714,11 @@ namespace osu.Game.OsuSR.Screens
                 process.Refresh();
                 var cpu = process.TotalProcessorTime;
                 double seconds = (wall.Elapsed - lastWall).TotalSeconds;
-                var (analysing, rating) = finder.TimeSpent;
+                var (loading, analysing, rating) = finder.TimeSpent;
                 int now = Volatile.Read(ref done);
 
                 Logger.Log($"OSU SR index: {(now - lastDone) / seconds:N1} maps/s, cpu {(cpu - lastCpu).TotalSeconds / seconds / Environment.ProcessorCount:P0} of {Environment.ProcessorCount} cores, "
-                           + $"totals over {now} maps: realm {(double)Interlocked.Read(ref realmTicks) / Stopwatch.Frequency:N0} s, loading files {(double)Interlocked.Read(ref loadTicks) / Stopwatch.Frequency:N0} s, "
+                           + $"totals over {now} maps: realm {(double)Interlocked.Read(ref realmTicks) / Stopwatch.Frequency:N0} s, loading files {loading:N0} s, "
                            + $"analysing {analysing:N0} s, rating {rating:N0} s (thread-seconds), gc pauses {GC.GetTotalPauseDuration().TotalSeconds:N0} s");
 
                 lastCpu = cpu;
@@ -1741,12 +1741,8 @@ namespace osu.Game.OsuSR.Screens
 
         private void indexMap(SegmentCache cache, BeatmapInfo info, Skillset[] all, Skillset[] missing, bool rate, CancellationToken token)
         {
-            long loadStart = Stopwatch.GetTimestamp();
+            // OSU SR: the map's file is only read if the finder needs it (see AnalysisCache).
             var working = beatmaps.GetWorkingBeatmap(info);
-
-            // Reading and parsing the map's file happens here, so it is timed on its own.
-            _ = working.Beatmap;
-            Interlocked.Add(ref loadTicks, Stopwatch.GetTimestamp() - loadStart);
 
             if (missing.Length > 0)
             {

@@ -144,12 +144,12 @@ namespace osu.Game.Rulesets.Osu.OsuSR
 
         // OSU SR: the scarce skillsets keep a few more parts per map than asked for (see SkillsetCombinations.SegmentsPerMap), here and in FindRefinedSegments.
         IReadOnlyList<MapSegment> ISkillsetSegmentFinder.FindSegments(IWorkingBeatmap beatmap, Skillset skillset, int maxSegments, CancellationToken cancellationToken)
-            => FindAllSegments(Analyse(beatmap, null, cancellationToken), skillset, SkillsetCombinations.SegmentsPerMap(skillset, maxSegments));
+            => FindAllSegments(profileOf(beatmap, cancellationToken), skillset, SkillsetCombinations.SegmentsPerMap(skillset, maxSegments));
 
         public IReadOnlyDictionary<Skillset, IReadOnlyList<MapSegment>> FindSegments(IWorkingBeatmap beatmap, IEnumerable<Skillset> skillsets, int maxSegments,
                                                                                      CancellationToken cancellationToken = default)
         {
-            var profile = Analyse(beatmap, null, cancellationToken);
+            var profile = profileOf(beatmap, cancellationToken);
 
             return skillsets.Distinct()
                             .Select(s => (Skillset: s, Segments: FindAllSegments(profile, s, SkillsetCombinations.SegmentsPerMap(s, maxSegments))))
@@ -160,8 +160,11 @@ namespace osu.Game.Rulesets.Osu.OsuSR
         public double CalculateStarRating(IWorkingBeatmap beatmap, MapSegment segment, CancellationToken cancellationToken = default)
         {
             // OSU SR: the same rating as the index's (see SectionRater), which needs the whole map analysed.
-            var profile = Analyse(beatmap, null, cancellationToken);
-            return new SectionRater(this, profile, beatmap, segment, cancellationToken).Whole;
+            var profile = profileOf(beatmap, cancellationToken);
+            var rater = new MapRater(this, profile, beatmap, cancellationToken);
+            double stars = rater.For(segment).Whole;
+            rater.Save();
+            return stars;
         }
 
         /// <summary>
@@ -192,63 +195,180 @@ namespace osu.Game.Rulesets.Osu.OsuSR
             return mapStars * (1 + MAXIMUM_ABOVE_MAP * (1 - Math.Exp(-excess / MAXIMUM_ABOVE_MAP)));
         }
 
-        /// <summary>Rates one part of a map, whole or some of its notes only, on the scale of whole maps (see <see cref="SectionDifficultyCalculator"/>).</summary>
-        private class SectionRater
+        /// <summary>
+        /// Rates parts of a map, whole or some of their notes only, on the scale of whole maps (see <see cref="SectionDifficultyCalculator"/>).
+        /// What was rated before comes from the <see cref="Cache"/>: the map is only read when something wasn't.
+        /// </summary>
+        private class MapRater
         {
             private readonly SkillsetSegmentFinder finder;
-            private readonly IWorkingBeatmap working;
-            private readonly MapSegment segment;
+            private readonly SkillsetProfile profile;
+            private readonly IWorkingBeatmap beatmap;
             private readonly CancellationToken cancellationToken;
-            private double? alone;
+            private readonly (string Hash, string Mods)? key;
+            private readonly Dictionary<(double, double), SectionRating> ratings;
 
-            /// <summary>The star rating of the part, with every note.</summary>
-            public double Whole { get; }
+            private IWorkingBeatmap? converted;
+            private bool changed;
 
-            public SectionRater(SkillsetSegmentFinder finder, SkillsetProfile profile, IWorkingBeatmap beatmap, MapSegment segment, CancellationToken cancellationToken)
+            public MapRater(SkillsetSegmentFinder finder, SkillsetProfile profile, IWorkingBeatmap beatmap, CancellationToken cancellationToken)
             {
                 this.finder = finder;
-                this.segment = segment;
+                this.profile = profile;
+                this.beatmap = beatmap;
                 this.cancellationToken = cancellationToken;
 
-                // OSU SR: every rating would convert the whole map again (slider paths, stacking, mods) just to throw almost all of it away,
-                // which is most of the time indexing takes. The map is converted once, by the analysis: the ratings cut their part out of that.
-                working = profile.Beatmap == null ? beatmap : new ConvertedWorkingBeatmap(beatmap, profile.Beatmap, finder.AnalysisMods);
+                key = finder.cacheKeyOf(beatmap, profile.Mods);
+                ratings = key is var (hash, mods) ? finder.Cache!.GetRatings(hash, mods) : new Dictionary<(double, double), SectionRating>();
+            }
 
-                double rate = ModUtils.CalculateRateWithMods(finder.AnalysisMods);
-                double historyStart = Math.Max(0, segment.FirstObjectTime - rating_history * rate);
+            public SectionRater For(MapSegment segment)
+            {
+                var bounds = (segment.FirstObjectTime, segment.EndTime);
 
-                double length = Math.Max(MINIMUM_RATED_LENGTH, (segment.EndTime - segment.FirstObjectTime) / rate);
-                double sustain = Math.Min(SUSTAINED_LENGTH, profile.PlayedLength / rate) / length;
+                if (!ratings.TryGetValue(bounds, out var rating))
+                    ratings[bounds] = rating = new SectionRating();
 
-                var calculator = new SectionDifficultyCalculator(working, segment.FirstObjectTime, sustain);
-                var cut = new OsuModSegment { FirstObjectTime = { Value = historyStart }, EndTime = { Value = segment.EndTime } };
-                Whole = BoundToMap(calculator.Calculate(finder.AnalysisMods.Append(cut), cancellationToken).StarRating, profile.StarRating);
+                return new SectionRater(this, segment, rating);
+            }
+
+            /// <summary>Keeps what was calculated for the next time.</summary>
+            public void Save()
+            {
+                if (changed && key is var (hash, mods))
+                    finder.Cache!.SetRatings(hash, mods, ratings);
+
+                changed = false;
             }
 
             /// <summary>
-            /// The star rating of the notes of the part at these times alone, on the scale of <see cref="Whole"/>: how they compare with the whole part,
-            /// both rated as a map of their own. (Not as if they went on: a few notes of a skillset would count as much as a part full of them,
-            /// and most skillsets of a part would come out equal.)
+            /// OSU SR: every rating would convert the whole map again (slider paths, stacking, mods) just to throw almost all of it away,
+            /// which is most of the time indexing takes. The map is converted once, by the analysis when there was one: the ratings cut their part out of that.
             /// </summary>
-            public double Only(HashSet<double> times)
+            private IWorkingBeatmap working
             {
-                double all = alone ??= rateAlone(null);
-                return all > 0 ? rateAlone(times) * Whole / all : 0;
+                get
+                {
+                    if (converted != null)
+                        return converted;
+
+                    if (profile.Beatmap == null)
+                        loadMap(beatmap);
+
+                    var playable = profile.Beatmap ?? beatmap.GetPlayableBeatmap(new OsuRuleset().RulesetInfo, profile.Mods, cancellationToken);
+                    return converted = new ConvertedWorkingBeatmap(beatmap, playable, profile.Mods);
+                }
             }
 
-            private double rateAlone(HashSet<double>? only)
+            private double calculate(double? kept, Func<double> calculation, Action<double> keep)
             {
-                var calculator = new OsuDifficultyCalculator(new OsuRuleset().RulesetInfo, working);
-                var cut = finder.AnalysisMods.Append(finder.CreateSegmentMod(segment));
+                finder.Cache?.CountRating(kept != null);
 
-                if (only == null)
-                    return calculator.Calculate(cut, cancellationToken).StarRating;
+                if (kept is double stars)
+                    return stars;
 
-                var keep = KeepObjectsMod.Create(only, out var registration);
-
-                using (registration)
-                    return calculator.Calculate(cut.Append(keep), cancellationToken).StarRating;
+                stars = calculation();
+                keep(stars);
+                changed = true;
+                return stars;
             }
+
+            /// <summary>Rates one part.</summary>
+            public class SectionRater
+            {
+                private readonly MapRater map;
+                private readonly MapSegment segment;
+                private readonly SectionRating rating;
+                private double? whole;
+                private double? alone;
+
+                public SectionRater(MapRater map, MapSegment segment, SectionRating rating)
+                {
+                    this.map = map;
+                    this.segment = segment;
+                    this.rating = rating;
+                }
+
+                /// <summary>The star rating of the part, with every note.</summary>
+                public double Whole => whole ??= BoundToMap(map.calculate(rating.Whole, rateWhole, stars => rating.Whole = stars), map.profile.StarRating);
+
+                /// <summary>
+                /// The star rating of the notes of a skillset in the part alone, on the scale of <see cref="Whole"/>: how they compare with the whole part,
+                /// both rated as a map of their own. (Not as if they went on: a few notes of a skillset would count as much as a part full of them,
+                /// and most skillsets of a part would come out equal.)
+                /// </summary>
+                /// <param name="skillset">The skillset, which its rating is kept under.</param>
+                /// <param name="timesOf">When the notes to rate are.</param>
+                public double Only(Skillset skillset, Func<HashSet<double>> timesOf)
+                {
+                    double all = alone ??= map.calculate(rating.Alone, () => rateAlone(null), stars => rating.Alone = stars);
+
+                    if (all <= 0)
+                        return 0;
+
+                    double? kept = rating.Only.TryGetValue(skillset, out double known) ? known : null;
+                    return map.calculate(kept, () => rateAlone(timesOf()), stars => rating.Only[skillset] = stars) * Whole / all;
+                }
+
+                private double rateWhole()
+                {
+                    double rate = ModUtils.CalculateRateWithMods(map.profile.Mods);
+                    double historyStart = Math.Max(0, segment.FirstObjectTime - rating_history * rate);
+
+                    double length = Math.Max(MINIMUM_RATED_LENGTH, (segment.EndTime - segment.FirstObjectTime) / rate);
+                    double sustain = Math.Min(SUSTAINED_LENGTH, map.profile.PlayedLength / rate) / length;
+
+                    var calculator = new SectionDifficultyCalculator(map.working, segment.FirstObjectTime, sustain);
+                    var cut = new OsuModSegment { FirstObjectTime = { Value = historyStart }, EndTime = { Value = segment.EndTime } };
+                    return calculator.Calculate(map.profile.Mods.Append(cut), map.cancellationToken).StarRating;
+                }
+
+                private double rateAlone(HashSet<double>? only)
+                {
+                    var calculator = new OsuDifficultyCalculator(new OsuRuleset().RulesetInfo, map.working);
+                    var cut = map.profile.Mods.Append(map.finder.CreateSegmentMod(segment));
+
+                    if (only == null)
+                        return calculator.Calculate(cut, map.cancellationToken).StarRating;
+
+                    var keep = KeepObjectsMod.Create(only, out var registration);
+
+                    using (registration)
+                        return calculator.Calculate(cut.Append(keep), map.cancellationToken).StarRating;
+                }
+            }
+        }
+
+        public AnalysisCache? Cache { get; set; }
+
+        /// <summary>What a map's analysis is kept under, or null when it isn't kept (no cache, or a map without a file).</summary>
+        private (string Hash, string Mods)? cacheKeyOf(IWorkingBeatmap beatmap, IEnumerable<Mod> mods)
+            => Cache != null && !string.IsNullOrEmpty(beatmap.BeatmapInfo.MD5Hash) ? (beatmap.BeatmapInfo.MD5Hash, SegmentCache.ModsSignature(mods)) : null;
+
+        /// <summary>The map's profile with the mods of the index: the one kept from a previous analysis, without reading the map, or a new one.</summary>
+        private SkillsetProfile profileOf(IWorkingBeatmap beatmap, CancellationToken cancellationToken)
+        {
+            // OSU SR: a copy, so that the analysis, its ratings and what they are kept under have the same mods even if the player changes them meanwhile.
+            var mods = AnalysisMods.Select(m => m.DeepClone()).ToArray();
+            var key = cacheKeyOf(beatmap, mods);
+
+            if (key is var (hash, signature) && Cache!.GetProfile(hash, signature) is byte[] data && SkillsetProfile.Deserialize(data, mods) is SkillsetProfile kept)
+                return kept;
+
+            var profile = Analyse(beatmap, mods, cancellationToken);
+
+            if (key is var (newHash, newSignature))
+                Cache!.SetProfile(newHash, newSignature, profile.Serialize());
+
+            return profile;
+        }
+
+        /// <summary>Reads the map's file, if it wasn't yet (on its own, to time it).</summary>
+        private static void loadMap(IWorkingBeatmap beatmap)
+        {
+            long start = Stopwatch.GetTimestamp();
+            _ = beatmap.Beatmap;
+            Interlocked.Add(ref LoadTicks, Stopwatch.GetTimestamp() - start);
         }
 
         public SkillsetWeights Weights { get; set; } = new SkillsetWeights();
@@ -258,7 +378,11 @@ namespace osu.Game.Rulesets.Osu.OsuSR
 
         public static long RefineTicks;
 
-        public (double Analysing, double Rating) TimeSpent => ((double)Interlocked.Read(ref AnalyseTicks) / Stopwatch.Frequency, (double)Interlocked.Read(ref RefineTicks) / Stopwatch.Frequency);
+        public static long LoadTicks;
+
+        public (double Loading, double Analysing, double Rating) TimeSpent => (seconds(ref LoadTicks), seconds(ref AnalyseTicks), seconds(ref RefineTicks));
+
+        private static double seconds(ref long ticks) => (double)Interlocked.Read(ref ticks) / Stopwatch.Frequency;
 
         public IReadOnlyList<Mod> Mods { get; set; } = Array.Empty<Mod>();
 
@@ -279,13 +403,13 @@ namespace osu.Game.Rulesets.Osu.OsuSR
             if (segments.Count == 0)
                 return segments;
 
-            return refineSegments(Analyse(beatmap, null, cancellationToken), beatmap, segments, cancellationToken);
+            return refineSegments(profileOf(beatmap, cancellationToken), beatmap, segments, cancellationToken);
         }
 
         public IReadOnlyDictionary<Skillset, IReadOnlyList<MapSegment>> FindRefinedSegments(IWorkingBeatmap beatmap, IReadOnlyCollection<Skillset> skillsets, int maxSegments,
                                                                                             CancellationToken cancellationToken = default)
         {
-            var profile = Analyse(beatmap, null, cancellationToken);
+            var profile = profileOf(beatmap, cancellationToken);
             var found = skillsets.Distinct().ToDictionary(s => s, s => FindAllSegments(profile, s, SkillsetCombinations.SegmentsPerMap(s, maxSegments)));
             var all = found.Values.SelectMany(l => l).ToList();
             var refined = all.Count == 0 ? all : refineSegments(profile, beatmap, all, cancellationToken);
@@ -307,6 +431,7 @@ namespace osu.Game.Rulesets.Osu.OsuSR
 
             // The same section is often found for several skillsets (MapSegment.IsSameSection): it is rated once.
             var done = new Dictionary<(double, double), MapSegment>();
+            var mapRater = new MapRater(this, profile, beatmap, cancellationToken);
 
             var result = segments.Select(segment =>
             {
@@ -316,15 +441,17 @@ namespace osu.Game.Rulesets.Osu.OsuSR
                 return segment with { Labels = refined.Labels, LabelStars = refined.LabelStars, StarRating = refined.StarRating };
             }).ToList();
 
+            mapRater.Save();
+
             Interlocked.Add(ref RefineTicks, Stopwatch.GetTimestamp() - refineStart);
             return result;
 
             MapSegment refine(MapSegment segment)
             {
                 int first = findFirst(objects, h => h.StartTime >= segment.FirstObjectTime - 0.5);
-                int last = findLast(objects, h => h.GetEndTime() <= segment.EndTime + 0.5);
+                int last = findLast(objects, h => h.EndTime <= segment.EndTime + 0.5);
 
-                var rater = new SectionRater(this, profile, beatmap, segment, cancellationToken);
+                var rater = mapRater.For(segment);
 
                 if (first < 0 || last < first)
                     return segment with { StarRating = rater.Whole };
@@ -337,14 +464,14 @@ namespace osu.Game.Rulesets.Osu.OsuSR
                 // OSU SR: each note is kept with the one before it. Lazer rates a note by the move into it (distance, rhythm, angle from the previous one):
                 // without the previous note, a jump after a stream is rated as a jump from the note before the stream, and a rhythm change or a spacing
                 // against the rhythm loses what it changes from. Rating the notes alone made the skillsets of a few notes among others (tech: 1.6★ in a 6.4★ map) collapse.
-                HashSet<double> timesOf(IEnumerable<Skillset> skillsets)
+                HashSet<double> timesOf(Skillset skillset)
                 {
-                    var patterns = skillsets.Aggregate(NotePattern.None, (all, s) => all | PatternsFor(s));
+                    var patterns = PatternsFor(skillset);
                     var times = new HashSet<double>();
 
                     for (int i = first; i <= last; i++)
                     {
-                        if ((profile.Notes[i].Pattern & patterns) == 0)
+                        if ((profile.Patterns[i] & patterns) == 0)
                             continue;
 
                         times.Add(objects[i].StartTime);
@@ -370,7 +497,7 @@ namespace osu.Game.Rulesets.Osu.OsuSR
 
                 // Several: how hard is each one alone, compared with the others (weighted, since lazer undervalues some skills)?
                 // A skillset that has (almost) all of the notes is the part as it is.
-                var rawStars = rated.ToDictionary(l => l, l => sums[l].Purity(first, last) >= 0.999 ? rater.Whole : rater.Only(timesOf(new[] { l })));
+                var rawStars = rated.ToDictionary(l => l, l => sums[l].Purity(first, last) >= 0.999 ? rater.Whole : rater.Only(l, () => timesOf(l)));
                 var weighted = Weights.Adjust(rawStars);
                 var retained = candidates.Count == 0 ? candidates : candidates.Where(l => weighted[l] >= candidates.Max(c => weighted[c]) * LABEL_STAR_RATIO).ToList();
 
@@ -385,7 +512,7 @@ namespace osu.Game.Rulesets.Osu.OsuSR
             }
         }
 
-        private static int findFirst(IReadOnlyList<HitObject> list, Func<HitObject, bool> match)
+        private static int findFirst(IReadOnlyList<NoteSpan> list, Func<NoteSpan, bool> match)
         {
             for (int i = 0; i < list.Count; i++)
             {
@@ -396,7 +523,7 @@ namespace osu.Game.Rulesets.Osu.OsuSR
             return -1;
         }
 
-        private static int findLast(IReadOnlyList<HitObject> list, Func<HitObject, bool> match)
+        private static int findLast(IReadOnlyList<NoteSpan> list, Func<NoteSpan, bool> match)
         {
             for (int i = list.Count - 1; i >= 0; i--)
             {
@@ -461,14 +588,17 @@ namespace osu.Game.Rulesets.Osu.OsuSR
         };
 
         /// <summary>
-        /// Labels every note and computes its difficulty for every skillset.
+        /// Labels every note and computes its difficulty for every skillset. Always from the map, never from the <see cref="Cache"/>.
         /// </summary>
         public SkillsetProfile Analyse(IWorkingBeatmap beatmap, IEnumerable<Mod>? mods = null, CancellationToken cancellationToken = default)
         {
+            loadMap(beatmap);
+
             long start = Stopwatch.GetTimestamp();
+            var used = (mods ?? AnalysisMods).ToArray();
             var calculator = new ProfilingDifficultyCalculator(beatmap);
-            double stars = calculator.Calculate(mods ?? AnalysisMods, cancellationToken).StarRating;
-            var profile = calculator.CreateProfile() with { StarRating = stars };
+            double stars = calculator.Calculate(used, cancellationToken).StarRating;
+            var profile = calculator.CreateProfile(stars, used);
             Interlocked.Add(ref AnalyseTicks, Stopwatch.GetTimestamp() - start);
             return profile;
         }
@@ -647,9 +777,9 @@ namespace osu.Game.Rulesets.Osu.OsuSR
                 return new MapSegment
                 {
                     Skillset = skillset,
-                    StartTime = Math.Max(0, startTimeFor(profile.Beatmap, objects[first].StartTime)),
+                    StartTime = Math.Max(0, startTimeFor(profile.Timing, objects[first].StartTime)),
                     FirstObjectTime = objects[first].StartTime,
-                    EndTime = objects[last].GetEndTime(),
+                    EndTime = objects[last].EndTime,
                     ObjectCount = last - first + 1,
                     Scores = scores,
                     // OSU SR: always the share of its own skillset, like Shares: a long part had the share of its 33+ note streams only, shown as "x % of streams".
@@ -708,11 +838,11 @@ namespace osu.Game.Rulesets.Osu.OsuSR
 
         public MapSegment ExtendSegment(IWorkingBeatmap beatmap, MapSegment segment, double preDrop, double postDrop, CancellationToken cancellationToken = default)
         {
-            var profile = Analyse(beatmap, null, cancellationToken);
+            var profile = profileOf(beatmap, cancellationToken);
             var objects = profile.Objects;
 
             int first = findFirst(objects, h => h.StartTime >= segment.FirstObjectTime - 0.5);
-            int last = findLast(objects, h => h.GetEndTime() <= segment.EndTime + 0.5);
+            int last = findLast(objects, h => h.EndTime <= segment.EndTime + 0.5);
 
             if (first < 0 || last < first)
                 return segment;
@@ -757,20 +887,18 @@ namespace osu.Game.Rulesets.Osu.OsuSR
             while (first > 0 && canJoin(objects[first - 1], objects[first]) && segment.FirstObjectTime - objects[first - 1].StartTime <= preDrop && pureEnough(first - 1, last))
                 first--;
 
-            while (last + 1 < objects.Count && canJoin(objects[last], objects[last + 1]) && objects[last + 1].GetEndTime() - segment.EndTime <= postDrop && pureEnough(first, last + 1))
+            while (last + 1 < objects.Count && canJoin(objects[last], objects[last + 1]) && objects[last + 1].EndTime - segment.EndTime <= postDrop && pureEnough(first, last + 1))
                 last++;
-
-            var playable = profile.Beatmap ?? beatmap.GetPlayableBeatmap(new OsuRuleset().RulesetInfo, Array.Empty<Mod>(), cancellationToken);
 
             if (SnapToBars)
             {
                 const double leniency = 5;
-                double barStart = Math.Max(barLine(playable, objects[first].StartTime, false), objects[first].StartTime - MaximumSnap);
+                double barStart = Math.Max(barLine(profile.Timing, objects[first].StartTime, false), objects[first].StartTime - MaximumSnap);
 
                 while (first > 0 && canJoin(objects[first - 1], objects[first]) && objects[first - 1].StartTime >= barStart - leniency && pureEnough(first - 1, last))
                     first--;
 
-                double barEnd = Math.Min(barLine(playable, objects[last].GetEndTime(), true), objects[last].GetEndTime() + MaximumSnap);
+                double barEnd = Math.Min(barLine(profile.Timing, objects[last].EndTime, true), objects[last].EndTime + MaximumSnap);
 
                 while (last + 1 < objects.Count && canJoin(objects[last], objects[last + 1]) && objects[last + 1].StartTime <= barEnd + leniency && pureEnough(first, last + 1))
                     last++;
@@ -778,9 +906,9 @@ namespace osu.Game.Rulesets.Osu.OsuSR
 
             return segment with
             {
-                StartTime = Math.Max(0, startTimeFor(playable, objects[first].StartTime)),
+                StartTime = Math.Max(0, startTimeFor(profile.Timing, objects[first].StartTime)),
                 FirstObjectTime = objects[first].StartTime,
-                EndTime = objects[last].GetEndTime(),
+                EndTime = objects[last].EndTime,
                 ObjectCount = last - first + 1,
                 Purity = sums[segment.Skillset].Purity(first, last),
                 // OSU SR: a skillset that was rated and left out of the labels (too easy next to the hardest one) doesn't come back with the build-up.
@@ -789,11 +917,12 @@ namespace osu.Game.Rulesets.Osu.OsuSR
                 Shares = sharesOf(sums, first, last),
             };
 
-            static bool canJoin(HitObject before, HitObject after) => after.StartTime - before.GetEndTime() < BREAK_GAP;
+            static bool canJoin(NoteSpan before, NoteSpan after) => after.StartTime - before.EndTime < BREAK_GAP;
         }
-        private static double barLine(IBeatmap beatmap, double time, bool next)
+
+        private static double barLine(ControlPointInfo timing, double time, bool next)
         {
-            var timingPoint = beatmap.ControlPointInfo.TimingPointAt(time);
+            var timingPoint = timing.TimingPointAt(time);
             double barLength = timingPoint.BeatLength * timingPoint.TimeSignature.Numerator;
 
             if (barLength <= 0)
@@ -881,12 +1010,12 @@ namespace osu.Game.Rulesets.Osu.OsuSR
         /// When playback of a segment starts. With <see cref="SnapToBars"/>, that is a bar line (or half bar, or beat, for slow maps) of the map's own timing,
         /// at least <see cref="LeadIn"/> × 0.75 before the first object, so the music's pulse starts in phase with the notes. Otherwise it is <see cref="LeadIn"/> before.
         /// </summary>
-        private double startTimeFor(IBeatmap? beatmap, double firstObjectTime)
+        private double startTimeFor(ControlPointInfo timing, double firstObjectTime)
         {
-            if (!SnapToBars || beatmap == null)
+            if (!SnapToBars)
                 return firstObjectTime - LeadIn;
 
-            var timingPoint = beatmap.ControlPointInfo.TimingPointAt(firstObjectTime);
+            var timingPoint = timing.TimingPointAt(firstObjectTime);
             double beatLength = timingPoint.BeatLength;
             double unit = beatLength * timingPoint.TimeSignature.Numerator;
 
@@ -905,8 +1034,8 @@ namespace osu.Game.Rulesets.Osu.OsuSR
         private static readonly ConditionalWeakTable<SkillsetProfile, PhraseGrid> plain_grid_cache = new ConditionalWeakTable<SkillsetProfile, PhraseGrid>();
 
         private PhraseGrid gridOf(SkillsetProfile profile)
-            => SnapToBars && profile.Beatmap != null
-                ? grid_cache.GetValue(profile, p => new PhraseGrid(p, p.Beatmap!.ControlPointInfo))
+            => SnapToBars
+                ? grid_cache.GetValue(profile, p => new PhraseGrid(p, p.Timing))
                 : plain_grid_cache.GetValue(profile, p => new PhraseGrid(p, null));
 
         /// <summary>
@@ -922,7 +1051,7 @@ namespace osu.Game.Rulesets.Osu.OsuSR
             /// <summary>An object this close (ms) to an edge is on it.</summary>
             private const double leniency = 5;
 
-            private readonly IReadOnlyList<HitObject> objects;
+            private readonly IReadOnlyList<NoteSpan> objects;
 
             /// <summary>The first object at or after each edge.</summary>
             private readonly int[] firstAt;
@@ -964,7 +1093,7 @@ namespace osu.Game.Rulesets.Osu.OsuSR
 
                 for (int i = 1; i < objects.Count; i++)
                 {
-                    double gap = objects[i].StartTime - objects[i - 1].GetEndTime();
+                    double gap = objects[i].StartTime - objects[i - 1].EndTime;
                     dead[i] = dead[i - 1] + Math.Max(0, gap - DEAD_GAP);
                     breaks[i] = breaks[i - 1] + (gap >= BREAK_GAP ? 1 : 0);
                 }
@@ -1101,7 +1230,7 @@ namespace osu.Game.Rulesets.Osu.OsuSR
         public static double WeightedShareOf(SkillsetProfile profile, MapSegment segment)
         {
             int first = findFirst(profile.Objects, h => h.StartTime >= segment.FirstObjectTime - 0.5);
-            int last = findLast(profile.Objects, h => h.GetEndTime() <= segment.EndTime + 0.5);
+            int last = findLast(profile.Objects, h => h.EndTime <= segment.EndTime + 0.5);
             return first < 0 || last < first ? 0 : sumsOf(profile)[segment.Skillset].WeightedShare(first, last);
         }
 
@@ -1114,9 +1243,7 @@ namespace osu.Game.Rulesets.Osu.OsuSR
             private readonly double[] matchingLoad;
             private readonly double[] load;
             private readonly int[] matching;
-            private readonly IReadOnlyList<HitObject> objects;
-
-            public IReadOnlyList<HitObject> Objects => objects;
+            private readonly IReadOnlyList<NoteSpan> objects;
 
             public SkillsetSums(SkillsetProfile profile, NotePattern patterns, IReadOnlyList<double> values)
             {
@@ -1129,7 +1256,7 @@ namespace osu.Game.Rulesets.Osu.OsuSR
 
                 for (int i = 0; i < objects.Count; i++)
                 {
-                    bool matches = (profile.Notes[i].Pattern & patterns) != 0;
+                    bool matches = (profile.Patterns[i] & patterns) != 0;
                     difficulty[i + 1] = difficulty[i] + (matches ? values[i] : 0);
                     matching[i + 1] = matching[i] + (matches ? 1 : 0);
                     load[i + 1] = load[i] + profile.NoteDifficulties[i];
@@ -1196,15 +1323,12 @@ namespace osu.Game.Rulesets.Osu.OsuSR
                 return skills.Append(recorder).ToArray();
             }
 
-            public SkillsetProfile CreateProfile()
+            public SkillsetProfile CreateProfile(double starRating, IReadOnlyList<Mod> mods)
             {
                 var objects = recorder.Objects;
 
                 if (playableBeatmap == null || objects.Count == 0)
-                {
-                    var empty = Enum.GetValues<Skillset>().ToDictionary(s => s, _ => (IReadOnlyList<double>)Array.Empty<double>());
-                    return new SkillsetProfile(Array.Empty<HitObject>(), empty, Array.Empty<NoteFeatures>(), playableBeatmap);
-                }
+                    return new SkillsetProfile(Array.Empty<NoteSpan>(), Array.Empty<NotePattern>(), NoteValues.EMPTY, new ControlPointInfo(), starRating) { Beatmap = playableBeatmap, Mods = mods };
 
                 var aim = skills.OfType<Aim>().Single(a => a.IncludeSliders).GetObjectDifficulties();
                 var aimNoSliders = skills.OfType<Aim>().Single(a => !a.IncludeSliders).GetObjectDifficulties();
@@ -1212,29 +1336,26 @@ namespace osu.Game.Rulesets.Osu.OsuSR
 
                 var notes = PatternClassifier.Classify(playableBeatmap, objects);
 
-                // OSU SR: the notes' own difficulty, not lazer's strain: that one takes seconds to build up, which made the first bars of a stream look easier than the rest of it
-                // (and cut them off).
-                var speed = recorder.Speed;
-
-                double[] snapOrFlow = recorder.Snap.Select((snap, i) => Math.Max(snap, recorder.Flow[i])).ToArray();
-
-                return new SkillsetProfile(objects.Select(o => o.BaseObject).ToArray(), new Dictionary<Skillset, IReadOnlyList<double>>
+                var values = new NoteValues
                 {
-                    // Jumps are snaps, and wide moves at any angle when slow: the harder of the two evaluators.
-                    [Skillset.Jumps] = snapOrFlow,
-                    [Skillset.Streams] = speed,
-                    [Skillset.SpacedStreams] = recorder.Agility,
-                    [Skillset.Bursts] = speed,
-                    // Alt is tapping, and flowing aim at that speed.
-                    [Skillset.Alt] = speed.Select((s, i) => s + recorder.Flow[i]).ToArray(),
-                    [Skillset.FingerControl] = speed.Select((s, i) => s * recorder.Rhythm[i]).ToArray(),
-                    [Skillset.Tech] = recorder.Aim.Select((a, i) => a * recorder.Rhythm[i]).ToArray(),
-                    [Skillset.Sliders] = aim.Select((a, i) => Math.Max(0, a - aimNoSliders[i])).ToArray(),
-                    // Low AR is chosen by how hard it is to read, not by how hard its notes are.
-                    [Skillset.LowAr] = reading,
-                    [Skillset.Reading] = reading,
-                }, notes, playableBeatmap)
-                { NoteDifficulties = recorder.Overall };
+                    Snap = floats(recorder.Snap),
+                    Flow = floats(recorder.Flow),
+                    Agility = floats(recorder.Agility),
+                    Rhythm = floats(recorder.Rhythm),
+                    Speed = floats(recorder.Speed),
+                    Sliders = floats(aim.Select((a, i) => Math.Max(0, a - aimNoSliders[i]))),
+                    Reading = floats(reading),
+                };
+
+                return new SkillsetProfile(objects.Select(o => new NoteSpan(o.BaseObject.StartTime, o.BaseObject.GetEndTime())).ToArray(), notes.Select(n => n.Pattern).ToArray(), values,
+                    playableBeatmap.ControlPointInfo, starRating)
+                {
+                    Notes = notes,
+                    Beatmap = playableBeatmap,
+                    Mods = mods,
+                };
+
+                static float[] floats(IEnumerable<double> values) => values.Select(v => (float)v).ToArray();
             }
         }
 
@@ -1250,11 +1371,8 @@ namespace osu.Game.Rulesets.Osu.OsuSR
             public readonly List<double> Agility = new List<double>();
             public readonly List<double> Rhythm = new List<double>();
 
-            /// <summary>Aim and tapping difficulty of each note, as the skills have them but without strains: a note's own, not what the notes before it add.</summary>
-            public readonly List<double> Aim = new List<double>();
-
+            /// <summary>Tapping difficulty of each note, as the skill has it but without strains (see <see cref="NoteValues.Speed"/>).</summary>
             public readonly List<double> Speed = new List<double>();
-            public readonly List<double> Overall = new List<double>();
 
             public ObjectRecorder(Mod[] mods)
                 : base(mods)
@@ -1276,44 +1394,11 @@ namespace osu.Game.Rulesets.Osu.OsuSR
                 Agility.Add(agility);
                 Rhythm.Add(rhythm);
 
-                // Aimed the easier way (snapped or flowed), which the aim skill does with a smooth step.
-                double aim = finite(Math.Min(DiffUtils.Norm(1.2, snap, agility), flow) * 1.12);
-                double speed = finite(SpeedEvaluator.EvaluateDifficultyOf(current) * rhythm * 1.16);
-
-                Aim.Add(aim);
-                Speed.Add(speed);
-
-                // The whole note, whatever its skillset. (Strains would give an easy note the difficulty of the hard ones before it.)
-                Overall.Add(DiffUtils.Norm(1.1, aim, speed));
+                Speed.Add(NoteValues.Finite(SpeedEvaluator.EvaluateDifficultyOf(current) * rhythm * 1.16));
                 return 0;
             }
 
             public override double DifficultyValue() => 0;
-
-            private static double finite(double value) => double.IsFinite(value) && value > 0 ? value : 0;
         }
-    }
-
-    /// <summary>
-    /// Per-object data of a beatmap for every <see cref="Skillset"/>.
-    /// <see cref="Difficulties"/>[skillset][i] is the difficulty of <see cref="Objects"/>[i] for that skillset, and <see cref="Notes"/>[i] its patterns.
-    /// </summary>
-    /// <remarks>The first hit object of a map has no difficulty value, so it is not included.</remarks>
-    public record SkillsetProfile(
-        IReadOnlyList<HitObject> Objects,
-        IReadOnlyDictionary<Skillset, IReadOnlyList<double>> Difficulties,
-        IReadOnlyList<NoteFeatures> Notes,
-        IBeatmap? Beatmap)
-    {
-        /// <summary>
-        /// How hard each of <see cref="Objects"/> is, whatever its skillset (aim and tapping together): the one scale on which notes of different skillsets compare.
-        /// </summary>
-        public IReadOnlyList<double> NoteDifficulties { get; init; } = Array.Empty<double>();
-
-        /// <summary>Star rating of the whole map, with the mods it was analysed with.</summary>
-        public double StarRating { get; init; }
-
-        /// <summary>How long (ms, map time) the map has notes to play, breaks left out.</summary>
-        public double PlayedLength { get; } = Objects.Zip(Objects.Skip(1), (a, b) => b.StartTime - a.StartTime).Where(gap => gap < SkillsetSegmentFinder.BREAK_GAP).Sum();
     }
 }

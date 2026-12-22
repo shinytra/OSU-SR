@@ -19,6 +19,8 @@ namespace osu.Game.OsuSR
     {
         /// <summary>Changes whenever the detection changes, which makes everything saved before it obsolete.</summary>
         /// <remarks>
+        /// OSU SR: for changes to how sections are chosen and labelled only: the maps are not analysed again for it, what that needs is kept in the <see cref="AnalysisCache"/>.
+        /// When it is the analysis or the ratings that change, one of its versions has to change as well.
         /// 6: new skillset list (no flow aim, high AR, stamina or mixed skillsets; bursts apart from alt), long and mixed segments, shares per skillset.
         /// 7: more segments per map for the scarce skillsets (see <see cref="SkillsetCombinations.SegmentsPerMap"/>).
         /// 8: tech, low AR and reading detected and rated again (whole-part star rating, looser triggers), skillsets' notes rated with the move into them.

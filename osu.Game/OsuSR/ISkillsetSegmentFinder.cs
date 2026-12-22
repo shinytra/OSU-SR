@@ -57,8 +57,14 @@ namespace osu.Game.OsuSR
         IReadOnlyDictionary<Skillset, IReadOnlyList<MapSegment>> FindRefinedSegments(IWorkingBeatmap beatmap, IReadOnlyCollection<Skillset> skillsets, int maxSegments,
                                                                                      CancellationToken cancellationToken = default);
 
-        /// <summary>Total time (seconds, all threads together) spent analysing maps and rating segments so far. For finding where indexing is slow.</summary>
-        (double Analysing, double Rating) TimeSpent { get; }
+        /// <summary>
+        /// Where the analysis of maps and the ratings of their sections are kept, or null to do them again every time.
+        /// What is in it is used without reading the map, so changes to how sections are chosen don't cost an analysis of the whole library.
+        /// </summary>
+        AnalysisCache? Cache { get; set; }
+
+        /// <summary>Total time (seconds, all threads together) spent reading maps, analysing them and rating segments so far. For finding where indexing is slow.</summary>
+        (double Loading, double Analysing, double Rating) TimeSpent { get; }
 
         /// <summary>
         /// Creates the mod that restricts gameplay to the given segment.

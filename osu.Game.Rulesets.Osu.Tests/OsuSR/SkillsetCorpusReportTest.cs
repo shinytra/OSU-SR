@@ -3,13 +3,16 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using NUnit.Framework;
+using osu.Framework.Platform;
 using osu.Game.Beatmaps;
 using osu.Game.Beatmaps.Formats;
 using osu.Game.IO;
@@ -25,6 +28,7 @@ namespace osu.Game.Rulesets.Osu.Tests.OsuSR
     /// Measuring bench for the skillset segment finder: runs it on a corpus of real maps and writes a deterministic report,
     /// so two runs (before / after a change) can be compared with <c>diff</c>.
     /// <code>OSUSR_CORPUS=&lt;dir&gt; OSUSR_REPORT=&lt;dir&gt; dotnet test osu.Game.Rulesets.Osu.Tests --filter "FullyQualifiedName~SkillsetCorpusReportTest"</code>
+    /// With <c>OSUSR_CACHE=&lt;dir&gt;</c> the maps' analysis is kept there (<see cref="AnalysisCache"/>) and used by the next run, which must give the same report.
     /// </summary>
     [TestFixture]
     public class SkillsetCorpusReportTest : DifficultyCalculatorTest
@@ -38,6 +42,8 @@ namespace osu.Game.Rulesets.Osu.Tests.OsuSR
         private static readonly Skillset[] all_skillsets = Enum.GetValues<Skillset>();
 
         private static readonly NotePattern[] all_patterns = Enum.GetValues<NotePattern>().Where(p => p != NotePattern.None && System.Numerics.BitOperations.IsPow2((int)p)).ToArray();
+
+        private TimeSpan findingTime;
 
         private record corpusMap(string Key, IWorkingBeatmap Beatmap);
 
@@ -98,7 +104,8 @@ namespace osu.Game.Rulesets.Osu.Tests.OsuSR
                 }
             }
 
-            var finder = new SkillsetSegmentFinder { Weights = new SkillsetWeights() };
+            var cache = Environment.GetEnvironmentVariable("OSUSR_CACHE") is { Length: > 0 } dir ? new AnalysisCache(new NativeStorage(dir)) : null;
+            var finder = new SkillsetSegmentFinder { Weights = new SkillsetWeights(), Cache = cache };
             var reports = new List<mapReport>();
 
             foreach (var map in maps.OrderBy(m => m.Key, StringComparer.Ordinal))
@@ -118,6 +125,7 @@ namespace osu.Game.Rulesets.Osu.Tests.OsuSR
             File.WriteAllText(Path.Combine(reportDir, "corpus-report.md"), toMarkdown(reports, skipped));
 
             TestContext.Out.WriteLine($"{reports.Count} maps analysed, {skipped} skipped, {finder.TimeSpent.Analysing:0.0} s analysing, {finder.TimeSpent.Rating:0.0} s rating, report in {reportDir}");
+            TestContext.Out.WriteLine($"finding and rating every section: {findingTime.TotalSeconds:0.00} s, cache: {cache?.Statistics.ToString() ?? "none"}");
             Assert.That(reports, Is.Not.Empty);
         }
 
@@ -139,7 +147,10 @@ namespace osu.Game.Rulesets.Osu.Tests.OsuSR
         {
             try
             {
-                using var reader = new LineBufferedReader(source);
+                using var content = new MemoryStream();
+                source.CopyTo(content);
+                content.Position = 0;
+                using var reader = new LineBufferedReader(content, true);
                 var decoder = (LegacyBeatmapDecoder)osu.Game.Beatmaps.Formats.Decoder.GetDecoder<Beatmap>(reader);
                 decoder.ApplyOffsets = false;
                 var beatmap = decoder.Decode(reader);
@@ -151,6 +162,7 @@ namespace osu.Game.Rulesets.Osu.Tests.OsuSR
                 }
 
                 beatmap.BeatmapInfo.Ruleset = new OsuRuleset().RulesetInfo;
+                beatmap.BeatmapInfo.MD5Hash = Convert.ToHexStringLower(MD5.HashData(content.ToArray()));
                 maps.Add(new corpusMap($"{key} [{beatmap.BeatmapInfo.DifficultyName}]", new TestWorkingBeatmap(beatmap)));
             }
             catch (Exception)
@@ -162,7 +174,9 @@ namespace osu.Game.Rulesets.Osu.Tests.OsuSR
         private mapReport analyse(SkillsetSegmentFinder finder, corpusMap map)
         {
             var profile = finder.Analyse(map.Beatmap);
+            var clock = Stopwatch.StartNew();
             var found = finder.FindRefinedSegments(map.Beatmap, all_skillsets, max_segments);
+            findingTime += clock.Elapsed;
 
             double stars = new OsuDifficultyCalculator(new OsuRuleset().RulesetInfo, map.Beatmap).Calculate().StarRating;
 
