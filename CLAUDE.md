@@ -31,6 +31,9 @@ Scope for now: **osu!standard only**, using the player's **locally installed bea
 - Tests: `dotnet test osu.Game.Tests --filter "FullyQualifiedName~<TestScene>"` (run targeted scenes; the full suite is long).
   Tests that hit osu! web services fail in sandboxes without network access.
 
+- Measuring bench for the segment finder (compare detection quality before/after a change on real maps; writes `corpus-report.json` and `corpus-report.md`, deterministic so two runs can be `diff`ed; without `OSUSR_CORPUS` it uses the two embedded test maps; `OSUSR_CORPUS` is searched recursively for `.osz`/`.osu`, osu!standard only):
+  `OSUSR_CORPUS=<dir (maps, .osz, or lazer files folder)> OSUSR_SAMPLE=<n, optional> OSUSR_REPORT=<dir> dotnet test osu.Game.Rulesets.Osu.Tests --filter "FullyQualifiedName~SkillsetCorpusReportTest" --nologo -v q 2>&1 | grep -E "error|Failed|Passed!|Failed!"`
+
 ## Token economy
 
 - **Targeted tests only**: run the test scenes related to the files you touched

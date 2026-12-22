@@ -1,0 +1,349 @@
+// Copyright (c) ppy Pty Ltd <contact@ppy.sh>. Licensed under the MIT Licence.
+// See the LICENCE file in the repository root for full licence text.
+
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.IO.Compression;
+using System.Linq;
+using System.Text;
+using System.Text.Json;
+using NUnit.Framework;
+using osu.Game.Beatmaps;
+using osu.Game.Beatmaps.Formats;
+using osu.Game.IO;
+using osu.Game.OsuSR;
+using osu.Game.Rulesets.Difficulty;
+using osu.Game.Rulesets.Osu.Difficulty;
+using osu.Game.Rulesets.Osu.OsuSR;
+using osu.Game.Tests.Beatmaps;
+
+namespace osu.Game.Rulesets.Osu.Tests.OsuSR
+{
+    /// <summary>
+    /// Measuring bench for the skillset segment finder: runs it on a corpus of real maps and writes a deterministic report,
+    /// so two runs (before / after a change) can be compared with <c>diff</c>.
+    /// <code>OSUSR_CORPUS=&lt;dir&gt; OSUSR_REPORT=&lt;dir&gt; dotnet test osu.Game.Rulesets.Osu.Tests --filter "FullyQualifiedName~SkillsetCorpusReportTest"</code>
+    /// </summary>
+    [TestFixture]
+    public class SkillsetCorpusReportTest : DifficultyCalculatorTest
+    {
+        protected override string ResourceAssembly => "osu.Game.Rulesets.Osu.Tests";
+
+        private const int max_segments = 3;
+
+        private static readonly JsonSerializerOptions json_options = new JsonSerializerOptions { WriteIndented = true };
+
+        private static readonly Skillset[] all_skillsets = Enum.GetValues<Skillset>();
+
+        private static readonly NotePattern[] all_patterns = Enum.GetValues<NotePattern>().Where(p => p != NotePattern.None && System.Numerics.BitOperations.IsPow2((int)p)).ToArray();
+
+        private record corpusMap(string Key, IWorkingBeatmap Beatmap);
+
+        [Test, Explicit("Measuring bench, writes a report (see the class summary).")]
+        public void TestWriteReport()
+        {
+            string? corpus = Environment.GetEnvironmentVariable("OSUSR_CORPUS");
+            string reportDir = Environment.GetEnvironmentVariable("OSUSR_REPORT") is { Length: > 0 } r ? r : TestContext.CurrentContext.WorkDirectory;
+            Directory.CreateDirectory(reportDir);
+
+            int skipped = 0;
+            var maps = new List<corpusMap>();
+
+            if (string.IsNullOrEmpty(corpus))
+            {
+                foreach (string name in new[] { "801165", "diffcalc-test" })
+                    maps.Add(new corpusMap(name, GetBeatmap(name)));
+            }
+            else
+            {
+                // The folder may be osu!lazer's own file store (hashed names without extension): those are told apart by their header.
+                // OSUSR_SAMPLE=N keeps about N of the files, evenly spread over the sorted list, to measure a big library quickly.
+                var candidates = Directory.EnumerateFiles(corpus, "*", SearchOption.AllDirectories)
+                                          .OrderBy(f => f, StringComparer.Ordinal)
+                                          .Where(f => Path.GetExtension(f).ToLowerInvariant() is ".osu" or ".osz" || (Path.GetExtension(f).Length == 0 && isBeatmapFile(f)))
+                                          .ToList();
+
+                if (int.TryParse(Environment.GetEnvironmentVariable("OSUSR_SAMPLE"), out int sample) && sample > 0 && sample < candidates.Count)
+                    candidates = Enumerable.Range(0, sample).Select(i => candidates[(int)((long)i * candidates.Count / sample)]).ToList();
+
+                foreach (string file in candidates)
+                {
+                    string ext = Path.GetExtension(file).ToLowerInvariant();
+                    string rel = Path.GetRelativePath(corpus, file).Replace('\\', '/');
+
+                    if (ext == ".osu" || ext.Length == 0)
+                    {
+                        using var stream = File.OpenRead(file);
+                        load(stream, rel, maps, ref skipped);
+                    }
+                    else if (ext == ".osz")
+                    {
+                        try
+                        {
+                            using var zip = ZipFile.OpenRead(file);
+
+                            foreach (var entry in zip.Entries.Where(e => e.FullName.EndsWith(".osu", StringComparison.OrdinalIgnoreCase)).OrderBy(e => e.FullName, StringComparer.Ordinal))
+                            {
+                                using var stream = entry.Open();
+                                load(stream, $"{rel}/{entry.FullName}", maps, ref skipped);
+                            }
+                        }
+                        catch (InvalidDataException)
+                        {
+                            skipped++;
+                        }
+                    }
+                }
+            }
+
+            var finder = new SkillsetSegmentFinder { Weights = new SkillsetWeights() };
+            var reports = new List<mapReport>();
+
+            foreach (var map in maps.OrderBy(m => m.Key, StringComparer.Ordinal))
+            {
+                try
+                {
+                    reports.Add(analyse(finder, map));
+                }
+                catch (Exception e)
+                {
+                    TestContext.Out.WriteLine($"skipped {map.Key}: {e.GetType().Name} {e.Message}");
+                    skipped++;
+                }
+            }
+
+            File.WriteAllText(Path.Combine(reportDir, "corpus-report.json"), toJson(reports, skipped));
+            File.WriteAllText(Path.Combine(reportDir, "corpus-report.md"), toMarkdown(reports, skipped));
+
+            TestContext.Out.WriteLine($"{reports.Count} maps analysed, {skipped} skipped, report in {reportDir}");
+            Assert.That(reports, Is.Not.Empty);
+        }
+
+        private static bool isBeatmapFile(string file)
+        {
+            try
+            {
+                using var stream = File.OpenRead(file);
+                byte[] header = new byte[17];
+                return stream.Read(header, 0, header.Length) == header.Length && System.Text.Encoding.ASCII.GetString(header) == "osu file format v";
+            }
+            catch (IOException)
+            {
+                return false;
+            }
+        }
+
+        private void load(Stream source, string key, List<corpusMap> maps, ref int skipped)
+        {
+            try
+            {
+                using var reader = new LineBufferedReader(source);
+                var decoder = (LegacyBeatmapDecoder)osu.Game.Beatmaps.Formats.Decoder.GetDecoder<Beatmap>(reader);
+                decoder.ApplyOffsets = false;
+                var beatmap = decoder.Decode(reader);
+
+                if (beatmap.BeatmapInfo.Ruleset.OnlineID != 0)
+                {
+                    skipped++;
+                    return;
+                }
+
+                beatmap.BeatmapInfo.Ruleset = new OsuRuleset().RulesetInfo;
+                maps.Add(new corpusMap($"{key} [{beatmap.BeatmapInfo.DifficultyName}]", new TestWorkingBeatmap(beatmap)));
+            }
+            catch (Exception)
+            {
+                skipped++;
+            }
+        }
+
+        private mapReport analyse(SkillsetSegmentFinder finder, corpusMap map)
+        {
+            var profile = finder.Analyse(map.Beatmap);
+            var found = finder.FindRefinedSegments(map.Beatmap, all_skillsets, max_segments);
+
+            double stars = new OsuDifficultyCalculator(new OsuRuleset().RulesetInfo, map.Beatmap).Calculate().StarRating;
+
+            var coverage = new Dictionary<string, double>();
+
+            foreach (var pattern in all_patterns)
+                coverage[pattern.ToString()] = profile.Notes.Count == 0 ? 0 : (double)profile.Notes.Count(n => n.Pattern.HasFlag(pattern)) / profile.Notes.Count;
+
+            var segments = new List<segmentReport>();
+
+            foreach (var skillset in all_skillsets)
+            {
+                if (!found.TryGetValue(skillset, out var list))
+                    continue;
+
+                foreach (var s in list)
+                {
+                    double own = s.Shares.TryGetValue(s.Skillset, out double share) ? share : s.Purity;
+
+                    segments.Add(new segmentReport
+                    {
+                        Skillset = s.Skillset.ToString(),
+                        Start = Math.Round(s.StartTime),
+                        End = Math.Round(s.EndTime),
+                        ObjectCount = s.ObjectCount,
+                        Purity = round(s.Purity),
+                        OwnShare = round(own),
+                        RequiredPurity = round(SkillsetSegmentFinder.DefaultMinimumPurity(s.Skillset)),
+                        Long = s.Long,
+                        Mixed = s.Mixed,
+                        Shares = s.Shares.OrderBy(p => p.Key).ToDictionary(p => p.Key.ToString(), p => round(p.Value)),
+                        Labels = s.Labels.OrderBy(l => l).Select(l => l.ToString()).ToList(),
+                        StarRating = s.StarRating is double sr ? round(sr) : null,
+                        LabelStars = s.LabelStars?.OrderBy(p => p.Key).ToDictionary(p => p.Key.ToString(), p => round(p.Value)),
+                    });
+                }
+            }
+
+            return new mapReport
+            {
+                Map = map.Key,
+                Title = map.Beatmap.BeatmapInfo.Metadata.Title,
+                Version = map.Beatmap.BeatmapInfo.DifficultyName,
+                StarRating = round(stars),
+                NoteCount = profile.Notes.Count,
+                PatternCoverage = coverage,
+                Segments = segments,
+            };
+        }
+
+        private static double round(double v) => Math.Round(v, 4);
+
+        private static string toJson(List<mapReport> reports, int skipped)
+            => JsonSerializer.Serialize(new { Skipped = skipped, Maps = reports }, json_options);
+
+        private static double percentile(List<double> sorted, double p)
+        {
+            if (sorted.Count == 0)
+                return double.NaN;
+
+            double pos = p * (sorted.Count - 1);
+            int lo = (int)Math.Floor(pos);
+            int hi = (int)Math.Ceiling(pos);
+            return sorted[lo] + (sorted[hi] - sorted[lo]) * (pos - lo);
+        }
+
+        private static string f(double v, string format = "0.000") => double.IsNaN(v) ? "-" : v.ToString(format, CultureInfo.InvariantCulture);
+
+        private static string toMarkdown(List<mapReport> reports, int skipped)
+        {
+            var sb = new StringBuilder();
+            sb.AppendLine("# Skillset corpus report");
+            sb.AppendLine();
+            sb.AppendLine($"Maps analysed: {reports.Count}, skipped (other mode / undecodable / failed): {skipped}");
+            sb.AppendLine();
+
+            double medianMapStars = percentile(reports.Select(m => m.StarRating).OrderBy(v => v).ToList(), 0.5);
+            sb.AppendLine($"Median map star rating: {f(medianMapStars, "0.00")}");
+            sb.AppendLine();
+
+            sb.AppendLine("## Per skillset");
+            sb.AppendLine();
+            sb.AppendLine("| Skillset | Maps | Sections | Purity p10 | Purity median | Purity p90 | Pure only | Median length (s) | Median section ★ | Median map ★ |");
+            sb.AppendLine("|---|---|---|---|---|---|---|---|---|---|");
+
+            var perSkillset = new List<(Skillset Skillset, List<(mapReport Map, segmentReport Segment)> Sections)>();
+
+            foreach (var skillset in all_skillsets)
+            {
+                string name = skillset.ToString();
+                var sections = reports.SelectMany(m => m.Segments.Where(s => s.Skillset == name).Select(s => (Map: m, Segment: s))).ToList();
+                perSkillset.Add((skillset, sections));
+
+                var purity = sections.Select(s => s.Segment.Purity).OrderBy(v => v).ToList();
+                var lengths = sections.Select(s => (s.Segment.End - s.Segment.Start) / 1000).OrderBy(v => v).ToList();
+                var secStars = sections.Where(s => s.Segment.StarRating != null).Select(s => s.Segment.StarRating!.Value).OrderBy(v => v).ToList();
+                var mapStars = sections.Select(s => s.Map).Distinct().Select(m => m.StarRating).OrderBy(v => v).ToList();
+                int pureOnly = sections.Count(s => s.Segment.Labels.Count == 1 && s.Segment.Labels[0] == name);
+
+                sb.AppendLine($"| {name} | {sections.Select(s => s.Map).Distinct().Count()} | {sections.Count} | {f(percentile(purity, 0.1))} | {f(percentile(purity, 0.5))} | {f(percentile(purity, 0.9))} | "
+                              + $"{(sections.Count == 0 ? "-" : f((double)pureOnly / sections.Count, "P0"))} | {f(percentile(lengths, 0.5), "0.0")} | {f(percentile(secStars, 0.5), "0.00")} | {f(percentile(mapStars, 0.5), "0.00")} |");
+            }
+
+            sb.AppendLine();
+            sb.AppendLine("## Section star histogram (0.5 buckets)");
+            sb.AppendLine();
+
+            foreach (var (skillset, sections) in perSkillset)
+            {
+                var buckets = sections.Where(s => s.Segment.StarRating != null)
+                                      .GroupBy(s => Math.Floor(s.Segment.StarRating!.Value * 2) / 2)
+                                      .OrderBy(g => g.Key)
+                                      .Select(g => $"{f(g.Key, "0.0")}:{g.Count()}");
+
+                sb.AppendLine($"- {skillset}: {(sections.Count == 0 ? "-" : string.Join(' ', buckets))}");
+            }
+
+            sb.AppendLine();
+            sb.AppendLine("## Pattern coverage (mean share of notes per map)");
+            sb.AppendLine();
+
+            foreach (var pattern in all_patterns)
+                sb.AppendLine($"- {pattern}: {f(reports.Count == 0 ? 0 : reports.Average(m => m.PatternCoverage[pattern.ToString()]), "P1")}");
+
+            appendWorst(sb, "Top 10 sections by lowest purity margin (purity - skillset's required purity)",
+                reports, s => s.Purity - s.RequiredPurity);
+            appendWorst(sb, "Top 10 sections by lowest own share (share of the section's notes matching its skillset)",
+                reports, s => s.OwnShare);
+
+            return sb.ToString();
+        }
+
+        private static void appendWorst(StringBuilder sb, string title, List<mapReport> reports, Func<segmentReport, double> key)
+        {
+            sb.AppendLine();
+            sb.AppendLine($"## {title}");
+            sb.AppendLine();
+
+            var worst = reports.SelectMany(m => m.Segments.Select(s => (Map: m, Segment: s)))
+                               .OrderBy(x => key(x.Segment))
+                               .ThenBy(x => x.Map.Map, StringComparer.Ordinal)
+                               .ThenBy(x => x.Segment.Start)
+                               .Take(10);
+
+            foreach (var (map, s) in worst)
+            {
+                sb.AppendLine($"- {map.Map}: {s.Skillset} {s.Start / 1000:0.0}-{s.End / 1000:0.0}s, {s.ObjectCount} objects, purity {f(s.Purity)} (required {f(s.RequiredPurity)}), own share {f(s.OwnShare)}, "
+                              + $"labels [{string.Join(',', s.Labels)}], {(s.StarRating is double sr ? f(sr, "0.00") + "★" : "no ★")}");
+            }
+        }
+
+        private class mapReport
+        {
+            public string Map { get; set; } = string.Empty;
+            public string Title { get; set; } = string.Empty;
+            public string Version { get; set; } = string.Empty;
+            public double StarRating { get; set; }
+            public int NoteCount { get; set; }
+            public Dictionary<string, double> PatternCoverage { get; set; } = new Dictionary<string, double>();
+            public List<segmentReport> Segments { get; set; } = new List<segmentReport>();
+        }
+
+        private class segmentReport
+        {
+            public string Skillset { get; set; } = string.Empty;
+            public double Start { get; set; }
+            public double End { get; set; }
+            public int ObjectCount { get; set; }
+            public double Purity { get; set; }
+            public double OwnShare { get; set; }
+            public double RequiredPurity { get; set; }
+            public bool Long { get; set; }
+            public bool Mixed { get; set; }
+            public Dictionary<string, double> Shares { get; set; } = new Dictionary<string, double>();
+            public List<string> Labels { get; set; } = new List<string>();
+            public double? StarRating { get; set; }
+            public Dictionary<string, double>? LabelStars { get; set; }
+        }
+
+        protected override DifficultyCalculator CreateDifficultyCalculator(IWorkingBeatmap beatmap) => new OsuDifficultyCalculator(new OsuRuleset().RulesetInfo, beatmap);
+
+        protected override Ruleset CreateRuleset() => new OsuRuleset();
+    }
+}
