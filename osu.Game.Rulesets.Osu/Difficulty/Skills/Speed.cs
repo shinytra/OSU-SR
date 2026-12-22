@@ -7,10 +7,10 @@ using osu.Game.Rulesets.Difficulty.Preprocessing;
 using osu.Game.Rulesets.Difficulty.Skills;
 using osu.Game.Rulesets.Difficulty.Utils;
 using osu.Game.Rulesets.Mods;
-using osu.Game.Rulesets.Osu.Difficulty.Evaluators.Speed;
 using osu.Game.Rulesets.Osu.Difficulty.Preprocessing;
 using osu.Game.Rulesets.Osu.Mods;
 using osu.Game.Rulesets.Osu.Objects;
+using osu.Game.Rulesets.Osu.OsuSR;
 
 namespace osu.Game.Rulesets.Osu.Difficulty.Skills
 {
@@ -45,7 +45,8 @@ namespace osu.Game.Rulesets.Osu.Difficulty.Skills
             currentStrain *= decay;
             currentStrain += calculateAdjustedDifficulty(current) * (1 - decay) * skill_multiplier;
 
-            double currentRhythm = RhythmEvaluator.EvaluateDifficultyOf(current);
+            // OSU SR: EvaluatedOnce, see Aim.
+            double currentRhythm = EvaluatedOnce.Rhythm(current);
 
             double totalStrain = currentStrain * currentRhythm;
 
@@ -57,7 +58,7 @@ namespace osu.Game.Rulesets.Osu.Difficulty.Skills
 
         private double calculateAdjustedDifficulty(DifficultyHitObject current)
         {
-            double difficulty = SpeedEvaluator.EvaluateDifficultyOf(current);
+            double difficulty = EvaluatedOnce.Speed(current);
 
             if (Mods.Any(m => m is OsuModAutopilot))
                 difficulty *= 0.5;

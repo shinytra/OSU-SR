@@ -59,7 +59,8 @@ namespace osu.Game.Rulesets.Difficulty.Utils
         /// <param name="p">The value of <i>p</i> to calculate the norm for.</param>
         /// <param name="values">The coefficients of the vector.</param>
         /// <returns>The <i>p</i>-norm of the vector.</returns>
-        public static double Norm(double p, params double[] values)
+        // OSU SR: a span (was an array): called for every note, without allocating.
+        public static double Norm(double p, params ReadOnlySpan<double> values)
         {
             double sum = 0;
 

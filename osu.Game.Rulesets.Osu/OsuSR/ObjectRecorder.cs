@@ -6,8 +6,6 @@ using System.Collections.Generic;
 using osu.Game.Rulesets.Difficulty.Preprocessing;
 using osu.Game.Rulesets.Difficulty.Skills;
 using osu.Game.Rulesets.Mods;
-using osu.Game.Rulesets.Osu.Difficulty.Evaluators.Aim;
-using osu.Game.Rulesets.Osu.Difficulty.Evaluators.Speed;
 
 namespace osu.Game.Rulesets.Osu.OsuSR
 {
@@ -36,17 +34,17 @@ namespace osu.Game.Rulesets.Osu.OsuSR
             Objects.Add(current);
 
             // Same multipliers as the aim skill, so the values are on the scale lazer uses.
-            double snap = SnapAimEvaluator.EvaluateDifficultyOf(current, true) * 70.9;
-            double flow = FlowAimEvaluator.EvaluateDifficultyOf(current, true) * 242.0;
-            double agility = AgilityEvaluator.EvaluateDifficultyOf(current) * 2.35;
-            double rhythm = RhythmEvaluator.EvaluateDifficultyOf(current);
+            double snap = EvaluatedOnce.Snap(current, true) * 70.9;
+            double flow = EvaluatedOnce.Flow(current, true) * 242.0;
+            double agility = EvaluatedOnce.Agility(current) * 2.35;
+            double rhythm = EvaluatedOnce.Rhythm(current);
 
             Snap.Add(snap);
             Flow.Add(flow);
             Agility.Add(agility);
             Rhythm.Add(rhythm);
 
-            Speed.Add(NoteValues.Finite(SpeedEvaluator.EvaluateDifficultyOf(current) * rhythm * 1.16));
+            Speed.Add(NoteValues.Finite(EvaluatedOnce.Speed(current) * rhythm * 1.16));
             return 0;
         }
 

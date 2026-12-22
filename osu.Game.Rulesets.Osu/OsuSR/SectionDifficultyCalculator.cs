@@ -8,7 +8,6 @@ using osu.Game.Beatmaps;
 using osu.Game.Rulesets.Difficulty.Preprocessing;
 using osu.Game.Rulesets.Difficulty.Skills;
 using osu.Game.Rulesets.Mods;
-using osu.Game.Rulesets.Osu.Difficulty;
 using osu.Game.Rulesets.Osu.Difficulty.Skills;
 
 namespace osu.Game.Rulesets.Osu.OsuSR
@@ -26,7 +25,7 @@ namespace osu.Game.Rulesets.Osu.OsuSR
     /// </list>
     /// The evaluators, the sums and the star formula are lazer's own.
     /// </remarks>
-    internal class SectionDifficultyCalculator : OsuDifficultyCalculator
+    internal class SectionDifficultyCalculator : StarRatingCalculator
     {
         private readonly double firstObjectTime;
         private readonly double sustain;
@@ -35,7 +34,7 @@ namespace osu.Game.Rulesets.Osu.OsuSR
         /// <param name="firstObjectTime">When the part starts (ms, map time). The objects before it, and the first one, are only history.</param>
         /// <param name="sustain">How many times its own length the part goes on for (1 or more).</param>
         public SectionDifficultyCalculator(IWorkingBeatmap beatmap, double firstObjectTime, double sustain)
-            : base(new OsuRuleset().RulesetInfo, beatmap)
+            : base(beatmap)
         {
             this.firstObjectTime = firstObjectTime;
             this.sustain = Math.Max(1, sustain);
@@ -44,7 +43,6 @@ namespace osu.Game.Rulesets.Osu.OsuSR
         protected override Skill[] CreateSkills(IBeatmap beatmap, Mod[] mods) => new Skill[]
         {
             new SectionAim(mods, true, firstObjectTime, sustain),
-            new SectionAim(mods, false, firstObjectTime, sustain),
             new SectionSpeed(mods, firstObjectTime, sustain),
             new SectionReading(mods, firstObjectTime, sustain),
         };

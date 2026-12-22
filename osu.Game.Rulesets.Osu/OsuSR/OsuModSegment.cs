@@ -37,8 +37,12 @@ namespace osu.Game.Rulesets.Osu.OsuSR
         {
             var osuBeatmap = (Beatmap<OsuHitObject>)beatmap;
 
+            double first = FirstObjectTime.Value;
+            double end = EndTime.Value;
+
+            // (The start time is checked against the end too because it is known, while a slider's end time is calculated.)
             osuBeatmap.HitObjects = osuBeatmap.HitObjects
-                                              .Where(h => h.StartTime >= FirstObjectTime.Value && h.GetEndTime() <= EndTime.Value)
+                                              .Where(h => h.StartTime >= first && h.StartTime <= end && h.GetEndTime() <= end)
                                               .ToList();
 
             // Breaks outside the segment would only confuse the break overlay.

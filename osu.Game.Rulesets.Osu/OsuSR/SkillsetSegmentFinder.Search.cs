@@ -27,6 +27,11 @@ namespace osu.Game.Rulesets.Osu.OsuSR
                                                  Func<int, int, bool> accepts, bool isLong, bool isMixed)
         {
             var objects = profile.Objects;
+
+            // Most maps have nothing at all of some skillsets.
+            if (own.Matching(0, objects.Count - 1) < MinimumMatchingObjects)
+                return Array.Empty<MapSegment>();
+
             var sums = sumsOf(profile);
             var grid = gridOf(profile);
             var candidates = new List<(int First, int Last, double Length, double Sustained, double Score)>();
@@ -81,15 +86,18 @@ namespace osu.Game.Rulesets.Osu.OsuSR
                 else if (sustained < best * MINIMUM_OF_BEST)
                     continue;
 
-                var segment = createSegment(first, last, span, score);
+                double start = startOf(first);
+                double end = objects[last].EndTime;
 
-                if (picked.Any(p => segment.StartTime < p.EndTime + MinimumGap && p.StartTime < segment.EndTime + MinimumGap))
+                if (picked.Any(p => start < p.EndTime + MinimumGap && p.StartTime < end + MinimumGap))
                     continue;
 
-                picked.Add(segment);
+                picked.Add(createSegment(first, last, span, score));
             }
 
             return picked;
+
+            double startOf(int first) => Math.Max(0, startTimeFor(profile.Timing, objects[first].StartTime));
 
             MapSegment createSegment(int first, int last, double span, double score)
             {
@@ -99,7 +107,7 @@ namespace osu.Game.Rulesets.Osu.OsuSR
                 return new MapSegment
                 {
                     Skillset = skillset,
-                    StartTime = Math.Max(0, startTimeFor(profile.Timing, objects[first].StartTime)),
+                    StartTime = startOf(first),
                     FirstObjectTime = objects[first].StartTime,
                     EndTime = objects[last].EndTime,
                     ObjectCount = last - first + 1,

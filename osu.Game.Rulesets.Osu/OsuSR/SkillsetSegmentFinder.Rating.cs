@@ -9,7 +9,8 @@ using System.Linq;
 using System.Threading;
 using osu.Game.Beatmaps;
 using osu.Game.OsuSR;
-using osu.Game.Rulesets.Osu.Difficulty;
+using osu.Game.Rulesets.Objects;
+using osu.Game.Rulesets.Osu.Objects;
 using osu.Game.Utils;
 
 namespace osu.Game.Rulesets.Osu.OsuSR
@@ -67,7 +68,7 @@ namespace osu.Game.Rulesets.Osu.OsuSR
             private readonly (string Hash, string Mods)? key;
             private readonly Dictionary<(double, double), SectionRating> ratings;
 
-            private IWorkingBeatmap? converted;
+            private Beatmap<OsuHitObject>? converted;
             private bool changed;
 
             public MapRater(SkillsetSegmentFinder finder, SkillsetProfile profile, IWorkingBeatmap beatmap, CancellationToken cancellationToken)
@@ -104,7 +105,7 @@ namespace osu.Game.Rulesets.Osu.OsuSR
             /// OSU SR: every rating would convert the whole map again (slider paths, stacking, mods) just to throw almost all of it away,
             /// which is most of the time indexing takes. The map is converted once, by the analysis when there was one: the ratings cut their part out of that.
             /// </summary>
-            private IWorkingBeatmap working
+            private Beatmap<OsuHitObject> playable
             {
                 get
                 {
@@ -114,10 +115,29 @@ namespace osu.Game.Rulesets.Osu.OsuSR
                     if (profile.Beatmap == null)
                         loadMap(beatmap);
 
-                    var playable = profile.Beatmap ?? beatmap.GetPlayableBeatmap(new OsuRuleset().RulesetInfo, profile.Mods, cancellationToken);
-                    return converted = new ConvertedWorkingBeatmap(beatmap, playable, profile.Mods);
+                    return converted = (Beatmap<OsuHitObject>)(profile.Beatmap ?? beatmap.GetPlayableBeatmap(new OsuRuleset().RulesetInfo, profile.Mods, cancellationToken));
                 }
             }
+
+            /// <summary>The objects that are in a part of the map from start to end, like <see cref="OsuModSegment"/> (which has no negative times).</summary>
+            private List<OsuHitObject> cut(double start, double end)
+            {
+                start = Math.Max(0, start);
+                end = Math.Max(0, end);
+
+                var objects = new List<OsuHitObject>();
+
+                foreach (var h in playable.HitObjects)
+                {
+                    // (The start time is checked against the end too because it is known, while a slider's end time is calculated.)
+                    if (h.StartTime >= start && h.StartTime <= end && h.GetEndTime() <= end)
+                        objects.Add(h);
+                }
+
+                return objects;
+            }
+
+            private IWorkingBeatmap only(List<OsuHitObject> objects) => new ConvertedWorkingBeatmap(beatmap, playable, objects);
 
             private double calculate(double? kept, Func<double> calculation, Action<double> keep)
             {
@@ -141,6 +161,11 @@ namespace osu.Game.Rulesets.Osu.OsuSR
                 private double? whole;
                 private double? alone;
 
+                /// <summary>The notes of the part, and the selections of them that were rated: skillsets often have the very same notes (all of them, or streams and spaced streams).</summary>
+                private List<OsuHitObject>? objects;
+
+                private readonly List<(List<OsuHitObject> Objects, double Stars)> rated = new List<(List<OsuHitObject>, double)>();
+
                 public SectionRater(MapRater map, MapSegment segment, SectionRating rating)
                 {
                     this.map = map;
@@ -160,13 +185,13 @@ namespace osu.Game.Rulesets.Osu.OsuSR
                 /// <param name="timesOf">When the notes to rate are.</param>
                 public double Only(Skillset skillset, Func<HashSet<double>> timesOf)
                 {
-                    double all = alone ??= map.calculate(rating.Alone, () => rateAlone(null), stars => rating.Alone = stars);
+                    double all = alone ??= map.calculate(rating.Alone, () => rateAlone(notes), stars => rating.Alone = stars);
 
                     if (all <= 0)
                         return 0;
 
                     double? kept = rating.Only.TryGetValue(skillset, out double known) ? known : null;
-                    return map.calculate(kept, () => rateAlone(timesOf()), stars => rating.Only[skillset] = stars) * Whole / all;
+                    return map.calculate(kept, () => rateOnly(timesOf(), all), stars => rating.Only[skillset] = stars) * Whole / all;
                 }
 
                 private double rateWhole()
@@ -177,24 +202,34 @@ namespace osu.Game.Rulesets.Osu.OsuSR
                     double length = Math.Max(MINIMUM_RATED_LENGTH, (segment.EndTime - segment.FirstObjectTime) / rate);
                     double sustain = Math.Min(SUSTAINED_LENGTH, map.profile.PlayedLength / rate) / length;
 
-                    var calculator = new SectionDifficultyCalculator(map.working, segment.FirstObjectTime, sustain);
-                    var cut = new OsuModSegment { FirstObjectTime = { Value = historyStart }, EndTime = { Value = segment.EndTime } };
-                    return calculator.Calculate(map.profile.Mods.Append(cut), map.cancellationToken).StarRating;
+                    var calculator = new SectionDifficultyCalculator(map.only(map.cut(historyStart, segment.EndTime)), segment.FirstObjectTime, sustain);
+                    return calculator.Calculate(map.profile.Mods, map.cancellationToken).StarRating;
                 }
 
-                private double rateAlone(HashSet<double>? only)
+                private List<OsuHitObject> notes => objects ??= map.cut(segment.FirstObjectTime, segment.EndTime);
+
+                /// <param name="times">When the notes to rate start.</param>
+                /// <param name="all">What all the notes of the part are rated.</param>
+                private double rateOnly(HashSet<double> times, double all)
                 {
-                    var calculator = new OsuDifficultyCalculator(new OsuRuleset().RulesetInfo, map.working);
-                    var cut = map.profile.Mods.Append(map.finder.CreateSegmentMod(segment));
+                    var selected = notes.Where(h => times.Contains(h.StartTime)).ToList();
 
-                    if (only == null)
-                        return calculator.Calculate(cut, map.cancellationToken).StarRating;
+                    if (selected.Count == notes.Count)
+                        return all;
 
-                    var keep = KeepObjectsMod.Create(only, out var registration);
+                    foreach (var (other, stars) in rated)
+                    {
+                        if (other.SequenceEqual(selected))
+                            return stars;
+                    }
 
-                    using (registration)
-                        return calculator.Calculate(cut.Append(keep), map.cancellationToken).StarRating;
+                    double result = rateAlone(selected);
+                    rated.Add((selected, result));
+                    return result;
                 }
+
+                private double rateAlone(List<OsuHitObject> selected)
+                    => new StarRatingCalculator(map.only(selected)).Calculate(map.profile.Mods, map.cancellationToken).StarRating;
             }
         }
 

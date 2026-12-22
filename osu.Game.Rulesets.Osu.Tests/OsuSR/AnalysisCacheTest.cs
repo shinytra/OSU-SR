@@ -94,6 +94,26 @@ namespace osu.Game.Rulesets.Osu.Tests.OsuSR
             }
         }
 
+        /// <summary>Converting a map is one of the longest parts of indexing it: once is enough, however many sections it has.</summary>
+        [Test]
+        public void TestAMapIsConvertedOnce()
+        {
+            var first = map();
+            var cache = new AnalysisCache(storage);
+            find(first, cache: cache);
+            Assert.That(cache.Statistics.RatingMisses, Is.GreaterThan(10));
+            Assert.That(first.Conversions, Is.EqualTo(1));
+
+            // The profile is kept but not the ratings: once for these.
+            var again = map();
+            find(again, cache: new AnalysisCache(storage, ratingVersion: AnalysisCache.RATING_VERSION + 1));
+            Assert.That(again.Conversions, Is.EqualTo(1));
+
+            var without = map();
+            findWithoutCache(without);
+            Assert.That(without.Conversions, Is.EqualTo(1));
+        }
+
         [Test]
         public void TestSameSectionsWithoutReadingTheMap()
         {
@@ -210,6 +230,9 @@ namespace osu.Game.Rulesets.Osu.Tests.OsuSR
         {
             public int Loads { get; private set; }
 
+            /// <summary>How many times the map was converted.</summary>
+            public int Conversions { get; private set; }
+
             public CountingWorkingBeatmap(IBeatmap beatmap)
                 : base(beatmap)
             {
@@ -224,6 +247,7 @@ namespace osu.Game.Rulesets.Osu.Tests.OsuSR
             public override IBeatmap GetPlayableBeatmap(IRulesetInfo ruleset, IReadOnlyList<Mod> mods, CancellationToken token)
             {
                 Loads++;
+                Conversions++;
                 return base.GetPlayableBeatmap(ruleset, mods, token);
             }
         }

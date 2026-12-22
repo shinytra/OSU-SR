@@ -255,6 +255,10 @@ namespace osu.Game.Rulesets.Osu.OsuSR
             // OSU SR: alt with too many jumps for an alt part is a part for the combo mode too (alt + jumps), however much alt it has.
             bool mixed(int first, int last)
             {
+                // (What IsMixed asks for first, before the shares of all the others are worked out.)
+                if (own.Purity(first, last) < SkillsetCombinations.COMBO_MIN_SHARE)
+                    return false;
+
                 bool regular = SectionFit.IsRegular(skillset, own.Share(first, last), jumps.Purity(first, last), minimumPurity);
                 return SectionFit.IsMixed(own.Purity(first, last), regular, partners.Select(p => p.Purity(first, last)));
             }

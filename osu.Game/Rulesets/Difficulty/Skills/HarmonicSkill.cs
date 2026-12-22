@@ -1,6 +1,7 @@
 // Copyright (c) ppy Pty Ltd <contact@ppy.sh>. Licensed under the MIT Licence.
 // See the LICENCE file in the repository root for full licence text.
 
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using osu.Game.Rulesets.Difficulty.Preprocessing;
@@ -48,6 +49,14 @@ namespace osu.Game.Rulesets.Difficulty.Skills
         /// </summary>
         protected virtual List<double> GetTransformedDifficulties(List<double> difficulties) => difficulties;
 
+        // OSU SR: the same powers are needed for every skill of every calculation (every skill has this exponent for now).
+        private const double common_exponent = 0.9;
+
+        private static readonly double[] common_powers = Enumerable.Range(0, 4096).Select(i => DiffUtils.Pow(i, common_exponent)).ToArray();
+
+        private static double power(int index, double exponent)
+            => exponent == common_exponent && index < common_powers.Length ? common_powers[index] : DiffUtils.Pow(index, exponent);
+
         public override double DifficultyValue()
         {
             ObjectWeightSum = 0;
@@ -62,10 +71,19 @@ namespace osu.Game.Rulesets.Difficulty.Skills
 
             // Objects with 0 difficulty are excluded to avoid worst-case time complexity of the following sort (e.g. /b/2351871).
             // These objects will not contribute to the difficulty.
-            foreach (double obj in difficulties.OrderDescending().Where(v => v > 0))
+            // OSU SR: sorted as an array, which is several times faster than OrderDescending and gives the same numbers in the same order.
+            double[] sorted = difficulties.Where(v => v > 0).ToArray();
+            Array.Sort(sorted);
+
+            double harmonicScale = HarmonicScale;
+            double decayExponent = DecayExponent;
+
+            for (int i = sorted.Length - 1; i >= 0; i--)
             {
+                double obj = sorted[i];
+
                 // Use a harmonic sum that considers each object of the map according to a predefined weight.
-                double weight = (1 + (HarmonicScale / (1 + index))) / (DiffUtils.Pow(index, DecayExponent) + 1 + (HarmonicScale / (1 + index)));
+                double weight = (1 + (harmonicScale / (1 + index))) / (power(index, decayExponent) + 1 + (harmonicScale / (1 + index)));
 
                 ObjectWeightSum += weight;
 

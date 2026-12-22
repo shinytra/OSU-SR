@@ -50,6 +50,9 @@ namespace osu.Game.OsuSR.Screens
         /// <summary>The workers of the index: one per core. Speed matters more than the game's frame rate while the library is being analysed (the first time only).</summary>
         private const int playing_workers = 2;
 
+        /// <summary>How many maps a worker takes, and looks up in the database, at a time: opening the database is most of the lookup of a single map (1 ms, as much as a sixth of its analysis).</summary>
+        private const int maps_per_lookup = 16;
+
         private static bool sessionRunning;
 
         private static int indexWorkers => Math.Max(1, Environment.ProcessorCount);
@@ -122,32 +125,82 @@ namespace osu.Game.OsuSR.Screens
             var lastSave = Stopwatch.StartNew();
             object saveLock = new object();
 
+            Skillset[] missingOf(string hash) => skillsets.Where(s => !cache.TryGet(hash, s, out _)).ToArray();
+
+            bool isDone(string hash) => missingOf(hash).Length == 0 && !(rate && needsStars(cache, hash, skillsets));
+
+            // The next maps for a worker, with what the database has of those that aren't indexed yet (null for the others).
+            Queue<((Guid ID, double Weight, double BPM, string Hash) Entry, BeatmapInfo? Info)> takeMaps()
+            {
+                var taken = new List<(Guid ID, double Weight, double BPM, string Hash)>();
+
+                while (taken.Count < maps_per_lookup && queue.TryDequeue(out var entry))
+                    taken.Add(entry);
+
+                var infos = new Dictionary<Guid, BeatmapInfo>();
+                var wanted = taken.Where(e => !isDone(e.Hash)).ToList();
+
+                if (wanted.Count > 0)
+                {
+                    long realmStart = Stopwatch.GetTimestamp();
+
+                    try
+                    {
+                        realm.Run(r =>
+                        {
+                            foreach (var entry in wanted)
+                            {
+                                if (r.Find<BeatmapInfo>(entry.ID)?.Detach() is BeatmapInfo info)
+                                    infos[entry.ID] = info;
+                            }
+                        });
+                    }
+                    catch (Exception ex)
+                    {
+                        // The ones that weren't found are left for the next time the library is indexed.
+                        Logger.Log($"OSU SR: could not look up the maps to index ({ex.Message})");
+                    }
+
+                    Interlocked.Add(ref realmTicks, Stopwatch.GetTimestamp() - realmStart);
+                }
+
+                return new Queue<((Guid, double, double, string), BeatmapInfo?)>(taken.Select(e => (e, infos.GetValueOrDefault(e.ID))));
+            }
+
             void work(int worker)
             {
+                var mine = new Queue<((Guid ID, double Weight, double BPM, string Hash) Entry, BeatmapInfo? Info)>();
+
                 while (!token.IsCancellationRequested)
                 {
                     // While parts are being found, loaded and played, most workers wait: loading a map must not compete with the whole library being analysed.
                     if (worker >= playing_workers && Volatile.Read(ref sessionRunning))
                     {
+                        // (What was taken but not started goes to the others.)
+                        while (mine.TryDequeue(out var left))
+                            queue.Enqueue(left.Entry);
+
+                        // (Nothing left to wait for: waiting here would hold back the next pass until the session ends.)
+                        if (queue.IsEmpty)
+                            break;
+
                         Thread.Sleep(200);
                         continue;
                     }
 
-                    if (!queue.TryDequeue(out var entry))
+                    if (mine.Count == 0)
+                        mine = takeMaps();
+
+                    if (!mine.TryDequeue(out var next))
                         break;
 
-                    var missing = skillsets.Where(s => !cache.TryGet(entry.Hash, s, out _)).ToArray();
+                    var (entry, info) = next;
 
-                    if (missing.Length > 0 || (rate && needsStars(cache, entry.Hash, skillsets)))
+                    if (info != null)
                     {
                         try
                         {
-                            long realmStart = Stopwatch.GetTimestamp();
-                            var info = realm.Run(r => r.Find<BeatmapInfo>(entry.ID)?.Detach());
-                            Interlocked.Add(ref realmTicks, Stopwatch.GetTimestamp() - realmStart);
-
-                            if (info != null)
-                                indexMap(cache, info, skillsets, missing, rate, token);
+                            indexMap(cache, info, skillsets, missingOf(entry.Hash), rate, token);
                         }
                         catch (OperationCanceledException)
                         {

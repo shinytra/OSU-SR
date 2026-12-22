@@ -9,10 +9,10 @@ using osu.Game.Rulesets.Difficulty.Preprocessing;
 using osu.Game.Rulesets.Difficulty.Skills;
 using osu.Game.Rulesets.Difficulty.Utils;
 using osu.Game.Rulesets.Mods;
-using osu.Game.Rulesets.Osu.Difficulty.Evaluators.Aim;
 using osu.Game.Rulesets.Osu.Difficulty.Preprocessing;
 using osu.Game.Rulesets.Osu.Mods;
 using osu.Game.Rulesets.Osu.Objects;
+using osu.Game.Rulesets.Osu.OsuSR;
 
 namespace osu.Game.Rulesets.Osu.Difficulty.Skills
 {
@@ -60,9 +60,10 @@ namespace osu.Game.Rulesets.Osu.Difficulty.Skills
             const double skill_multiplier_agility = 2.35;
             const double skill_multiplier_flow = 242.0;
 
-            double snapDifficulty = SnapAimEvaluator.EvaluateDifficultyOf(current, IncludeSliders) * skill_multiplier_snap;
-            double agilityDifficulty = AgilityEvaluator.EvaluateDifficultyOf(current) * skill_multiplier_agility;
-            double flowDifficulty = FlowAimEvaluator.EvaluateDifficultyOf(current, IncludeSliders) * skill_multiplier_flow;
+            // OSU SR: through EvaluatedOnce rather than the evaluators themselves, here and in the other skills: the same values, but not calculated again for each skill.
+            double snapDifficulty = EvaluatedOnce.Snap(current, IncludeSliders) * skill_multiplier_snap;
+            double agilityDifficulty = EvaluatedOnce.Agility(current) * skill_multiplier_agility;
+            double flowDifficulty = EvaluatedOnce.Flow(current, IncludeSliders) * skill_multiplier_flow;
 
             double totalDifficulty = calculateTotalValue(snapDifficulty, agilityDifficulty, flowDifficulty);
 
@@ -164,6 +165,9 @@ namespace osu.Game.Rulesets.Osu.Difficulty.Skills
 
             var strains = getReducedStrainPeaks();
 
+            // OSU SR: the weight at the end of a strain is the one at the start of the next: calculated once.
+            double startWeight = DiffUtils.Pow(DecayWeight, time);
+
             // Difficulty is a continuous weighted sum of the sorted strains
             foreach (StrainPeak strain in strains)
             {
@@ -183,13 +187,14 @@ namespace osu.Game.Rulesets.Osu.Difficulty.Skills
                     This change makes it so that a map composed solely of MaxSectionLength chunks will have the exact same value when summed in this class and StrainSkill.
                     Doing this ensures the relationship between strain values and difficulty values remains the same between the two classes.
                 */
-                double startTime = time;
                 double endTime = time + strain.SectionLength / MaxSectionLength;
+                double endWeight = DiffUtils.Pow(DecayWeight, endTime);
 
-                double weight = DiffUtils.Pow(DecayWeight, startTime) - DiffUtils.Pow(DecayWeight, endTime);
+                double weight = startWeight - endWeight;
 
                 difficulty += strain.Value * weight;
                 time = endTime;
+                startWeight = endWeight;
             }
 
             return difficulty / (1 - DecayWeight);

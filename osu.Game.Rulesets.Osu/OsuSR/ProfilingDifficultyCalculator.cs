@@ -10,22 +10,21 @@ using osu.Game.Beatmaps.ControlPoints;
 using osu.Game.Rulesets.Difficulty.Skills;
 using osu.Game.Rulesets.Mods;
 using osu.Game.Rulesets.Objects;
-using osu.Game.Rulesets.Osu.Difficulty;
 using osu.Game.Rulesets.Osu.Difficulty.Skills;
 
 namespace osu.Game.Rulesets.Osu.OsuSR
 {
     /// <summary>
-    /// Runs the regular osu!standard difficulty calculation, and keeps the skills and the processed objects afterwards.
+    /// Runs the regular osu!standard difficulty calculation (for its star rating only), and keeps the skills and the processed objects afterwards.
     /// </summary>
-    internal class ProfilingDifficultyCalculator : OsuDifficultyCalculator
+    internal class ProfilingDifficultyCalculator : StarRatingCalculator
     {
         private Skill[] skills = Array.Empty<Skill>();
         private ObjectRecorder recorder = null!;
         private IBeatmap? playableBeatmap;
 
         public ProfilingDifficultyCalculator(IWorkingBeatmap beatmap)
-            : base(new OsuRuleset().RulesetInfo, beatmap)
+            : base(beatmap)
         {
         }
 
@@ -33,7 +32,7 @@ namespace osu.Game.Rulesets.Osu.OsuSR
         {
             playableBeatmap = beatmap;
             recorder = new ObjectRecorder(mods);
-            skills = base.CreateSkills(beatmap, mods);
+            skills = CreateEverySkill(beatmap, mods);
 
             // The recorder is processed alongside the real skills, so it sees objects in exactly the order they do.
             return skills.Append(recorder).ToArray();
