@@ -68,6 +68,12 @@ namespace osu.Game.Rulesets.Osu.OsuSR
         /// <summary>How far (ms) an edge may move when snapping to a bar line, once extended (see <see cref="ExtendSegment"/>).</summary>
         public double MaximumSnap { get; init; } = 4_000;
 
+        /// <summary>Other values for the thresholds that choose the sections (for the measuring bench).</summary>
+        public FinderTuning Tuning { get; init; } = new FinderTuning();
+
+        /// <summary>Counts what the regular sections are lost to, when there is one (for the measuring bench, one per map). None in the game.</summary>
+        public FinderFunnel? Funnel { get; set; }
+
         /// <summary>Overrides every skillset's minimum purity (for tests).</summary>
         public double? MinimumPurity { get; init; }
 
@@ -210,7 +216,12 @@ namespace osu.Game.Rulesets.Osu.OsuSR
             if (profile.Objects.Count == 0 || maxSegments <= 0)
                 return Array.Empty<FoundSection>();
 
-            return search(profile, skillset, sumsOf(profile)[skillset], SegmentLength, maxSegments, regularTest(profile, skillset), false, false);
+            var length = SegmentLength;
+
+            if (Tuning.MinimumLength(skillset) is double minimum)
+                length.Minimum = minimum;
+
+            return search(profile, skillset, sumsOf(profile)[skillset], length, maxSegments, regularTest(profile, skillset), false, false);
         }
 
         /// <summary>Whether the objects from one to another are a regular segment of a skillset.</summary>
@@ -219,9 +230,11 @@ namespace osu.Game.Rulesets.Osu.OsuSR
             var sums = sumsOf(profile);
             var own = sums[skillset];
             double minimumPurity = minimumPurityFor(skillset);
+            double maximumJumps = Tuning.AltMaximumJumpShare;
+            bool notesOnly = Tuning.NotesOnly(skillset);
             var jumps = sums[Skillset.Jumps];
 
-            return (first, last) => SectionFit.IsRegular(skillset, own.Share(first, last), jumps.Purity(first, last), minimumPurity);
+            return (first, last) => SectionFit.IsRegular(skillset, own.Share(first, last, notesOnly), jumps.Purity(first, last), minimumPurity, maximumJumps);
         }
 
         /// <summary>
@@ -242,8 +255,9 @@ namespace osu.Game.Rulesets.Osu.OsuSR
         {
             var own = longSumsOf(profile);
             double minimumPurity = longMinimumPurity;
+            bool notesOnly = Tuning.NotesOnly(Skillset.Streams);
 
-            return (first, last) => own.Share(first, last) >= minimumPurity;
+            return (first, last) => own.Share(first, last, notesOnly) >= minimumPurity;
         }
 
         /// <summary>
@@ -269,8 +283,7 @@ namespace osu.Game.Rulesets.Osu.OsuSR
 
             var family = SkillsetCombinations.FamilyOf(skillset).ToHashSet();
             var partners = sums.Where(p => !family.Contains(p.Key)).Select(p => p.Value).ToArray();
-
-            var jumps = sums[Skillset.Jumps];
+            var isRegular = regularTest(profile, skillset);
 
             // OSU SR: alt with too many jumps for an alt part is a part for the combo mode too (alt + jumps), however much alt it has.
             bool mixed(int first, int last)
@@ -279,8 +292,7 @@ namespace osu.Game.Rulesets.Osu.OsuSR
                 if (own.Purity(first, last) < SkillsetCombinations.COMBO_MIN_SHARE)
                     return false;
 
-                bool regular = SectionFit.IsRegular(skillset, own.Share(first, last), jumps.Purity(first, last), minimumPurity);
-                return SectionFit.IsMixed(own.Purity(first, last), regular, partners.Select(p => p.Purity(first, last)));
+                return SectionFit.IsMixed(own.Purity(first, last), isRegular(first, last), partners.Select(p => p.Purity(first, last)));
             }
 
             return search(profile, skillset, own, SegmentLength, maxSegments, mixed, false, true);

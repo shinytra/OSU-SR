@@ -66,6 +66,9 @@ namespace osu.Game.Rulesets.Osu.OsuSR
         /// </remarks>
         public double Share(int first, int last) => Math.Min(Purity(first, last), WeightedShare(first, last));
 
+        /// <summary><see cref="Share(int, int)"/>, or the share of the notes alone (see <see cref="FinderTuning.NotesOnly"/>).</summary>
+        public double Share(int first, int last, bool notesOnly) => notesOnly ? Purity(first, last) : Share(first, last);
+
         /// <summary>Difficulty of the matching notes per second, times their share.</summary>
         public double Score(int first, int last, double length)
         {

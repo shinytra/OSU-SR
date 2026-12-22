@@ -280,8 +280,9 @@ namespace osu.Game.OsuSR
         /// <param name="share">How much of the stretch is the skillset, in notes and in difficulty (the lower of the two).</param>
         /// <param name="jumpShare">The share of its notes that are jumps: alt has few (<see cref="SkillsetCombinations.ALT_MAX_JUMP_SHARE"/>), alt among jumps is a jumps section, or a combo.</param>
         /// <param name="minimumShare">What the skillset needs (<see cref="SkillsetCombinations.MinimumShare"/>, but in tests).</param>
-        public static bool IsRegular(Skillset skillset, double share, double jumpShare, double minimumShare)
-            => share >= minimumShare && (skillset != Skillset.Alt || jumpShare <= SkillsetCombinations.ALT_MAX_JUMP_SHARE);
+        /// <param name="maximumJumpShare">The most jumps alt can have (<see cref="SkillsetCombinations.ALT_MAX_JUMP_SHARE"/>, but in tests).</param>
+        public static bool IsRegular(Skillset skillset, double share, double jumpShare, double minimumShare, double maximumJumpShare = SkillsetCombinations.ALT_MAX_JUMP_SHARE)
+            => share >= minimumShare && (skillset != Skillset.Alt || jumpShare <= maximumJumpShare);
 
         /// <summary>Whether a stretch of a map is a section for combos only: a combo's share of the skillset and of another one, but not a section of the skillset alone.</summary>
         /// <param name="share">The share of its notes that are the skillset's.</param>

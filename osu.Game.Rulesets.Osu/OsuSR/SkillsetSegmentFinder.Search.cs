@@ -32,9 +32,15 @@ namespace osu.Game.Rulesets.Osu.OsuSR
             if (own.Matching(0, objects.Count - 1) < MinimumMatchingObjects)
                 return Array.Empty<FoundSection>();
 
+            // Only the regular sections are counted.
+            var funnel = isLong || isMixed ? null : Funnel;
+            funnel?.Add(skillset, FunnelStage.Notes, own.Matching(0, objects.Count - 1));
+
             var grid = gridOf(profile);
             var candidates = new List<(int From, int To, double Sustained, double Score)>();
             var rates = grid.RatesOf(own);
+            bool notesOnly = Tuning.NotesOnly(skillset);
+            double minimumOfBest = Tuning.MinimumOfBest(skillset);
 
             if (grid.Edges.Count < 2)
                 return Array.Empty<FoundSection>();
@@ -59,14 +65,20 @@ namespace osu.Game.Rulesets.Osu.OsuSR
 
                     var (first, last) = grid.ObjectsBetween(from, to);
 
-                    if (last < first || own.Matching(first, last) < MinimumMatchingObjects || objects[last].StartTime - objects[first].StartTime < shortest)
+                    if (last < first || own.Matching(first, last) < MinimumMatchingObjects)
+                        continue;
+
+                    bool longEnough = objects[last].StartTime - objects[first].StartTime >= shortest;
+                    funnel?.Add(skillset, windowOf(profile, skillset, own, first, last, longEnough, grid.HasBreak(first, last)));
+
+                    if (!longEnough)
                         continue;
 
                     if (grid.HasBreak(first, last) || !accepts(first, last))
                         continue;
 
                     double sustained = sustainedOf(grid, rates, from, to);
-                    candidates.Add((from, to, sustained, scoreOf(grid, own, sustained, from, to)));
+                    candidates.Add((from, to, sustained, scoreOf(grid, own, notesOnly, sustained, from, to)));
                 }
             }
 
@@ -81,7 +93,7 @@ namespace osu.Game.Rulesets.Osu.OsuSR
 
                 if (picked.Count == 0)
                     best = sustained;
-                else if (sustained < best * MINIMUM_OF_BEST)
+                else if (sustained < best * minimumOfBest)
                     continue;
 
                 var (first, last) = grid.ObjectsBetween(from, to);
@@ -92,7 +104,35 @@ namespace osu.Game.Rulesets.Osu.OsuSR
                 picked.Add(new FoundSection(createSegment(profile, skillset, from, to, score, isLong, isMixed), from, to));
             }
 
+            // (The loop above may stop before it has seen them all.)
+            funnel?.Add(skillset, FunnelStage.NearBest, candidates.Count(c => c.Sustained >= best * minimumOfBest));
+            funnel?.Add(skillset, FunnelStage.Picked, picked.Count);
+
             return picked;
+        }
+
+        /// <summary>A stretch for the <see cref="Funnel"/>: every rule is checked, those of <see cref="regularTest"/> one by one.</summary>
+        private FunnelWindow windowOf(SkillsetProfile profile, Skillset skillset, SkillsetSums own, int first, int last, bool longEnough, bool hasBreak)
+        {
+            double minimumPurity = minimumPurityFor(skillset);
+            double count = own.Purity(first, last);
+            double difficulty = own.WeightedShare(first, last);
+            double jumps = sumsOf(profile)[Skillset.Jumps].Purity(first, last);
+
+            var broken = FunnelRules.None;
+
+            if (!longEnough)
+                broken |= FunnelRules.Length;
+            if (count < minimumPurity)
+                broken |= FunnelRules.CountShare;
+            if (!Tuning.NotesOnly(skillset) && difficulty < minimumPurity)
+                broken |= FunnelRules.DifficultyShare;
+            if (!SectionFit.IsRegular(skillset, minimumPurity, jumps, minimumPurity, Tuning.AltMaximumJumpShare))
+                broken |= FunnelRules.JumpLimit;
+            if (hasBreak)
+                broken |= FunnelRules.Break;
+
+            return new FunnelWindow(profile.Objects[first].StartTime, profile.Objects[last].StartTime, count, difficulty, jumps, broken);
         }
 
         /// <summary>A segment, with the edges of the map's grid (see <see cref="PhraseGrid"/>) it goes from and to.</summary>
@@ -107,10 +147,10 @@ namespace osu.Game.Rulesets.Osu.OsuSR
             return rates.Sustained(from, to) * (1 - grid.DeadTime(first, last) / (grid.Edges[to] - grid.Edges[from]));
         }
 
-        private static double scoreOf(PhraseGrid grid, SkillsetSums own, double sustained, int from, int to)
+        private static double scoreOf(PhraseGrid grid, SkillsetSums own, bool notesOnly, double sustained, int from, int to)
         {
             var (first, last) = grid.ObjectsBetween(from, to);
-            return sustained * own.Share(first, last) * Math.Pow((grid.Edges[to] - grid.Edges[from]) / 20_000, LENGTH_EXPONENT);
+            return sustained * own.Share(first, last, notesOnly) * Math.Pow((grid.Edges[to] - grid.Edges[from]) / 20_000, LENGTH_EXPONENT);
         }
 
         private double startOf(SkillsetProfile profile, int first) => Math.Max(0, startTimeFor(profile.Timing, profile.Objects[first].StartTime));
@@ -161,7 +201,7 @@ namespace osu.Game.Rulesets.Osu.OsuSR
             => sums.ToDictionary(p => p.Key, p => Math.Round(p.Value.Purity(first, last), 4));
 
         private double minimumPurityFor(Skillset skillset)
-            => MinimumPurity ?? DefaultMinimumPurity(skillset);
+            => MinimumPurity ?? Tuning.MinimumShare(skillset);
 
         /// <summary>Long streams segments' minimum purity.</summary>
         private double longMinimumPurity
@@ -218,7 +258,7 @@ namespace osu.Game.Rulesets.Osu.OsuSR
             // The whole part that is played must still be mostly the skillset, not only its drop: extending stops where it would stop being so.
             // OSU SR: an alt part doesn't take in jumps (no more than it has, when it already has more than an alt part may).
             double maximumJumps = segment.Skillset == Skillset.Alt && !segment.Mixed
-                ? Math.Max(SkillsetCombinations.ALT_MAX_JUMP_SHARE, sums[Skillset.Jumps].Purity(first, last))
+                ? Math.Max(Tuning.AltMaximumJumpShare, sums[Skillset.Jumps].Purity(first, last))
                 : 1;
 
             bool pureEnough(int from, int to)

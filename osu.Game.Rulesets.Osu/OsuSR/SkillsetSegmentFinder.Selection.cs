@@ -57,6 +57,7 @@ namespace osu.Game.Rulesets.Osu.OsuSR
             var found = SkillsetCombinations.RAREST_FIRST.ToDictionary(s => s, s => findAll(profile, s, SkillsetCombinations.SegmentsPerMap(s, maxSegments)));
             var all = SkillsetCombinations.RAREST_FIRST.SelectMany(s => found[s]).ToList();
             var kept = new List<FoundSection>();
+            int maximumSections = Tuning.MaximumSections ?? MaximumSections;
 
             if (all.Count == 0)
                 return found.ToDictionary(p => p.Key, p => segmentsOf(p.Value));
@@ -71,7 +72,7 @@ namespace osu.Game.Rulesets.Osu.OsuSR
 
             foreach (var purpose in purposes)
             {
-                if (kept.Count >= MaximumSections)
+                if (kept.Count >= maximumSections)
                     break;
 
                 if (own[purpose].Count == 0 || kept.Any(k => shared(k, purpose) != null))
@@ -80,21 +81,29 @@ namespace osu.Game.Rulesets.Osu.OsuSR
                 double best = own[purpose][0].Segment.Score;
                 var section = own[purpose].FirstOrDefault(f => f.Segment.Score >= best * SHARED_MINIMUM_SCORE && !kept.Any(k => samePassage(k, f))) ?? own[purpose][0];
 
-                if (difficultyOf(section) >= hardest * RESERVED_MINIMUM_DIFFICULTY)
+                if (difficultyOf(section) >= hardest * Tuning.ReservedMinimumDifficulty(purpose.Skillset))
                     kept.Add(section);
             }
 
             // (OrderBy keeps the order of what is equal: the rarest skillset first.)
             foreach (var section in all.OrderBy(turnOf).ThenByDescending(relativeScore))
             {
-                if (kept.Count >= MaximumSections)
+                if (kept.Count >= maximumSections)
                     break;
 
                 if (!kept.Any(k => samePassage(k, section)))
                     kept.Add(section);
             }
 
-            return found.ToDictionary(p => p.Key, p => listOf(p.Key, p.Value, maxSegments));
+            var selected = found.ToDictionary(p => p.Key, p => listOf(p.Key, p.Value, maxSegments));
+
+            if (Funnel != null)
+            {
+                foreach (var (skillset, segments) in selected)
+                    Funnel.Add(skillset, FunnelStage.Selected, segments.Count(s => !s.Mixed && !s.Long));
+            }
+
+            return selected;
 
             IReadOnlyList<MapSegment> listOf(Skillset skillset, IReadOnlyList<FoundSection> sections, int common)
             {
@@ -138,7 +147,7 @@ namespace osu.Game.Rulesets.Osu.OsuSR
                 if (!(purpose.Long ? longTest(profile) : regularTest(profile, purpose.Skillset))(first, last))
                     return null;
 
-                double score = scoreOf(grid, sums, sustainedOf(grid, rates[purpose], section.From, section.To), section.From, section.To);
+                double score = scoreOf(grid, sums, Tuning.NotesOnly(purpose.Skillset), sustainedOf(grid, rates[purpose], section.From, section.To), section.From, section.To);
 
                 return score >= own[purpose][0].Segment.Score * SHARED_MINIMUM_SCORE
                     ? createSegment(profile, purpose.Skillset, section.From, section.To, score, purpose.Long, false)

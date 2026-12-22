@@ -45,6 +45,9 @@ the numbers are in `SkillsetCombinations`.
 - Measuring bench for the segment finder (compare detection quality before/after a change on real maps; writes `corpus-report.json` and `corpus-report.md`, deterministic so two runs can be `diff`ed; without `OSUSR_CORPUS` it uses the two embedded test maps; `OSUSR_CORPUS` is searched recursively for `.osz`/`.osu`, osu!standard only):
   `OSUSR_CORPUS=<dir (maps, .osz, or lazer files folder)> OSUSR_SAMPLE=<n, optional> OSUSR_REPORT=<dir> dotnet test osu.Game.Rulesets.Osu.Tests --filter "FullyQualifiedName~SkillsetCorpusReportTest" --nologo -v q 2>&1 | grep -E "error|Failed|Passed!|Failed!"`
   Add `OSUSR_CACHE=<dir>` to keep the maps' analysis between runs (faster when only the choice of sections changed); the report must be the same with and without it.
+  Add `OSUSR_TUNE=alt.floor=0.5,alt.jump=0.3,alt.share=count,cap=8` to try other thresholds without a build (`FinderTuning.Parse`; any skillset: `.floor`, `.share=min|count`, `.minofbest`, `.reserve`, `.minlength` in s; plus `alt.jump`, `cap`; a typo fails the test):
+  they are printed at the top of the report, and one `OSUSR_CACHE` does for a whole sweep. Only the finder is tuned, not `PatternClassifier`, nor the session (`SectionFit.Alternate` keeps `ALT_MAX_JUMP_SHARE`: see "Playable alone").
+  The report's "Funnel" says, per skillset, how many maps and stretches pass each rule in turn, which single rule keeps maps out, and for alt how many maps each floor × jump limit would give (`SkillsetSegmentFinder.Funnel`, null in the game).
 
 - Speed bench for a first indexation (time and allocations per phase, then N workers; always `-c Release`, the best of several rounds is kept):
   `OSUSR_CORPUS=<dir of .osu> OSUSR_WORKERS=1,4 dotnet test osu.Game.Rulesets.Osu.Tests -c Release --filter "FullyQualifiedName~SkillsetIndexingSpeedTest" --logger "console;verbosity=detailed" --nologo -v q 2>&1 | grep -E "\||workers"`
