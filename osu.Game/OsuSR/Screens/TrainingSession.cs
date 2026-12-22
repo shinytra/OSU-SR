@@ -145,9 +145,6 @@ namespace osu.Game.OsuSR.Screens
         [Resolved]
         private Storage storage { get; set; } = null!;
 
-        /// <summary>"Wrongly classified" reports and the purity adjustments they cause.</summary>
-        public SegmentFeedbackStore Feedback { get; private set; } = null!;
-
         private SegmentCache segmentCache = null!;
         private SegmentCache baseCache = null!;
         private string weightsSignature = string.Empty;
@@ -229,7 +226,6 @@ namespace osu.Game.OsuSR.Screens
 
         private Container setupPanel = null!;
         private OsuSpriteText titleText = null!;
-        private OsuSpriteText feedbackSummaryText = null!;
         private RoundedButton startButton = null!;
         private FillFlowContainer setupFlow = null!;
         private Drawable mixModeDropdown = null!;
@@ -287,7 +283,6 @@ namespace osu.Game.OsuSR.Screens
         private void load(OsuColour colours)
         {
             osuRuleset = rulesets.GetRuleset("osu") ?? throw new InvalidOperationException("The osu! ruleset is not available.");
-            Feedback = new SegmentFeedbackStore(storage);
             finder = finderOverride ?? ((IHasSkillsetSegments)osuRuleset.CreateInstance()).CreateSkillsetSegmentFinder();
 
             // The weights that make skillsets' star ratings comparable (editable in osu-sr/skillset-coefficients.json).
@@ -648,27 +643,12 @@ namespace osu.Game.OsuSR.Screens
                                                 }
                                             },
                                             section("Classification et index", "corriger les passages mal classés", colours, collapsible: true),
-                                            feedbackSummaryText = new OsuSpriteText
-                                            {
-                                                Font = OsuFont.Default.With(size: 14),
-                                                Colour = colours.Yellow,
-                                            },
-                                            new RoundedButton
-                                            {
-                                                RelativeSizeAxes = Axes.X,
-                                                Text = "Réinitialiser les seuils",
-                                                Action = () =>
-                                                {
-                                                    Feedback.ResetAdjustments();
-                                                    updateFeedbackSummary();
-                                                },
-                                            },
                                             // OSU SR: see every indexed map and correct its sections.
                                             new RoundedButton
                                             {
                                                 RelativeSizeAxes = Axes.X,
                                                 Text = "Index des maps (voir et corriger les sections)",
-                                                Action = () => this.Push(new MapIndexScreen(segmentCache, finder, Feedback.PurityAdjustments, IncludeUnknownStatus.Value)),
+                                                Action = () => this.Push(new MapIndexScreen(segmentCache, finder, IncludeUnknownStatus.Value)),
                                             },
                                         }
                                     },
@@ -764,7 +744,6 @@ namespace osu.Game.OsuSR.Screens
             foreach (var enabled in SkillsetEnabled.Values)
                 enabled.BindValueChanged(_ => updateSkillsets());
             updateSkillsets();
-            updateFeedbackSummary();
             refreshMapCounts();
 
             // Keep the range valid whichever slider is moved.
@@ -882,14 +861,6 @@ namespace osu.Game.OsuSR.Screens
 
             private void updateMarker() => marker.Text = (Body?.Alpha > 0 ? "− " : "+ ") + title;
         }
-        private void updateFeedbackSummary()
-        {
-            var adjustments = Feedback.PurityAdjustments.Where(p => p.Value > 0).ToList();
-
-            feedbackSummaryText.Text = $"Pendant un passage, {SegmentPlayer.MISCLASSIFIED_KEY} = « mal classé » ({Feedback.ReportCount} retour(s))"
-                                       + (adjustments.Count == 0 ? string.Empty : "\nSeuils plus stricts : " + string.Join(", ", adjustments.Select(p => $"{p.Key.GetDescription()} +{p.Value:P0}")));
-        }
-
         private void saveSettings()
         {
             if (!IsLoaded)
@@ -1106,7 +1077,6 @@ namespace osu.Game.OsuSR.Screens
             if (seriesPlayer != null)
             {
                 results.AddRange(seriesPlayer.Results);
-                updateFeedbackSummary();
 
                 bool wasVersus = versusPlaying;
 
@@ -1137,7 +1107,6 @@ namespace osu.Game.OsuSR.Screens
                 return;
             }
 
-            updateFeedbackSummary();
             results.Add(player.Result);
             lastResultText.Text = $"Dernier passage : {player.Result.Accuracy:P2}, combo {player.Result.MaxCombo}x, score {player.Result.TotalScore:N0}  ·  {results.Count} passage(s), précision moyenne {results.Average(r => r.Accuracy):P2}";
 
@@ -1221,7 +1190,6 @@ namespace osu.Game.OsuSR.Screens
             restoreVolume();
             countdownText.FadeOut(200);
             setupPanel.FadeIn(200);
-            updateFeedbackSummary();
             statusText.Text = string.Join("\n", new[] { summary ?? (results.Count > 0 ? "Session terminée." : string.Empty) }.Concat(SessionSummary.Build(results)).Where(l => l.Length > 0));
         }
 
@@ -1257,7 +1225,6 @@ namespace osu.Game.OsuSR.Screens
             double? previousBpm = MatchBpm.Value ? currentBpm : null;
             var recent = startedSkillsets.ToArray();
             var choice = new SegmentChoice(skillsets, MixMode.Value, LongStreams.Value);
-            finder.PurityAdjustments = Feedback.PurityAdjustments;
 
             var history = playHistory.Snapshot();
             var wantedDuration = duration;
@@ -1399,13 +1366,12 @@ namespace osu.Game.OsuSR.Screens
         /// </summary>
         private List<MapSegment> playableParts(Guid id, string hash, SegmentChoice choice, double minStars, double maxStars, SegmentDuration wantedDuration)
         {
-            var adjustments = finder.PurityAdjustments;
             var parts = new Dictionary<(double, double), (MapSegment Segment, bool Own)>();
             var sources = choice.IsCombo ? choice.Skillsets : Enum.GetValues<Skillset>();
 
             foreach (var skillset in sources)
             {
-                if (!segmentCache.TryGet(hash, skillset, adjustments.GetValueOrDefault(skillset), out var found))
+                if (!segmentCache.TryGet(hash, skillset, out var found))
                     continue;
 
                 var detected = new HashSet<MapSegment>(found, ReferenceEqualityComparer.Instance);
@@ -1483,27 +1449,24 @@ namespace osu.Game.OsuSR.Screens
 
                 try
                 {
-                    var adjustments = finder.PurityAdjustments;
                     string hash = info.MD5Hash;
 
                     // Maps analysed before (in this or an earlier session) are not analysed again.
-                    var missing = skillsets.Where(s => !segmentCache.TryGet(hash, s, adjustments.GetValueOrDefault(s), out _)).ToArray();
+                    var missing = skillsets.Where(s => !segmentCache.TryGet(hash, s, out _)).ToArray();
 
                     if (missing.Length > 0)
                     {
                         var found = finder.FindSegments(working, missing, 3, cancellationToken);
 
                         foreach (var skillset in missing)
-                            segmentCache.Set(hash, skillset, adjustments.GetValueOrDefault(skillset), found.TryGetValue(skillset, out var s) ? s : Array.Empty<MapSegment>());
+                            segmentCache.Set(hash, skillset, found.TryGetValue(skillset, out var s) ? s : Array.Empty<MapSegment>());
                     }
 
                     // The star rating of a segment is calculated once, then remembered with it.
                     foreach (var skillset in preference)
                     {
-                        double adjustment = adjustments.GetValueOrDefault(skillset);
-
-                        if (segmentCache.TryGet(hash, skillset, adjustment, out var segments) && segments.Any(s => s.StarRating == null))
-                            segmentCache.Set(hash, skillset, adjustment, finder.RefineSegments(working, segments, cancellationToken));
+                        if (segmentCache.TryGet(hash, skillset, out var segments) && segments.Any(s => s.StarRating == null))
+                            segmentCache.Set(hash, skillset, finder.RefineSegments(working, segments, cancellationToken));
                     }
 
                     // OSU SR: the first skillset in preference order that has a part in range (found for it, or for another skillset it dominates), not one played already.
@@ -1663,7 +1626,7 @@ namespace osu.Game.OsuSR.Screens
 
             foreach (var skillset in Enum.GetValues<Skillset>())
             {
-                var segments = hashes.SelectMany(h => cache.TryGet(h, skillset, finder.PurityAdjustments.GetValueOrDefault(skillset), out var found) ? found : Array.Empty<MapSegment>()).ToList();
+                var segments = hashes.SelectMany(h => cache.TryGet(h, skillset, out var found) ? found : Array.Empty<MapSegment>()).ToList();
                 int alone = segments.Count(x => x.Labels.All(l => l == skillset));
                 Logger.Log($"OSU SR distribution: {skillset.GetDescription()}: {segments.Count} parts, {alone} only of this skillset, {segments.Count(x => x.Labels.Contains(Skillset.Streams) && skillset == Skillset.Reading)} with streams (Reading only)");
             }
@@ -1691,10 +1654,9 @@ namespace osu.Game.OsuSR.Screens
                     if (!queue.TryDequeue(out var entry))
                         break;
 
-                    var adjustments = finder.PurityAdjustments;
-                    var missing = skillsets.Where(s => !cache.TryGet(entry.Hash, s, adjustments.GetValueOrDefault(s), out _)).ToArray();
+                    var missing = skillsets.Where(s => !cache.TryGet(entry.Hash, s, out _)).ToArray();
 
-                    if (missing.Length > 0 || (rate && needsStars(cache, entry.Hash, skillsets, adjustments)))
+                    if (missing.Length > 0 || (rate && needsStars(cache, entry.Hash, skillsets)))
                     {
                         try
                         {
@@ -1703,7 +1665,7 @@ namespace osu.Game.OsuSR.Screens
                             Interlocked.Add(ref realmTicks, Stopwatch.GetTimestamp() - realmStart);
 
                             if (info != null)
-                                indexMap(cache, info, skillsets, missing, rate, adjustments, token);
+                                indexMap(cache, info, skillsets, missing, rate, token);
                         }
                         catch (OperationCanceledException)
                         {
@@ -1774,10 +1736,10 @@ namespace osu.Game.OsuSR.Screens
             return done;
         }
 
-        private static bool needsStars(SegmentCache cache, string hash, Skillset[] all, IReadOnlyDictionary<Skillset, double> adjustments)
-            => all.Any(s => cache.TryGet(hash, s, adjustments.GetValueOrDefault(s), out var segments) && segments.Any(x => x.StarRating == null));
+        private static bool needsStars(SegmentCache cache, string hash, Skillset[] all)
+            => all.Any(s => cache.TryGet(hash, s, out var segments) && segments.Any(x => x.StarRating == null));
 
-        private void indexMap(SegmentCache cache, BeatmapInfo info, Skillset[] all, Skillset[] missing, bool rate, IReadOnlyDictionary<Skillset, double> adjustments, CancellationToken token)
+        private void indexMap(SegmentCache cache, BeatmapInfo info, Skillset[] all, Skillset[] missing, bool rate, CancellationToken token)
         {
             long loadStart = Stopwatch.GetTimestamp();
             var working = beatmaps.GetWorkingBeatmap(info);
@@ -1797,14 +1759,14 @@ namespace osu.Game.OsuSR.Screens
                 token.ThrowIfCancellationRequested();
 
                 foreach (var skillset in missing)
-                    cache.Set(info.MD5Hash, skillset, adjustments.GetValueOrDefault(skillset), found.TryGetValue(skillset, out var s) ? s : Array.Empty<MapSegment>());
+                    cache.Set(info.MD5Hash, skillset, found.TryGetValue(skillset, out var s) ? s : Array.Empty<MapSegment>());
             }
 
             if (!rate)
                 return;
 
             // Rate everything that isn't yet in one go: the map is analysed once for all of its parts.
-            var pending = all.Select(s => (Skillset: s, Segments: cache.TryGet(info.MD5Hash, s, adjustments.GetValueOrDefault(s), out var found) ? found : Array.Empty<MapSegment>()))
+            var pending = all.Select(s => (Skillset: s, Segments: cache.TryGet(info.MD5Hash, s, out var found) ? found : Array.Empty<MapSegment>()))
                              .Where(p => p.Segments.Any(x => x.StarRating == null))
                              .ToList();
 
@@ -1818,7 +1780,7 @@ namespace osu.Game.OsuSR.Screens
 
             foreach (var (skillset, segments) in pending)
             {
-                cache.Set(info.MD5Hash, skillset, adjustments.GetValueOrDefault(skillset), refined.Skip(index).Take(segments.Count).ToList());
+                cache.Set(info.MD5Hash, skillset, refined.Skip(index).Take(segments.Count).ToList());
                 index += segments.Count;
             }
         }
@@ -1862,7 +1824,7 @@ namespace osu.Game.OsuSR.Screens
             musicController.Play();
             musicController.CurrentTrack.VolumeTo(0).Then().VolumeTo(1, COUNTDOWN_DURATION, Easing.OutQuad);
 
-            var player = new SegmentPlayer(segment, Feedback);
+            var player = new SegmentPlayer(segment);
             bool loaded = false;
             bool countdownDone = false;
 
@@ -2170,7 +2132,6 @@ namespace osu.Game.OsuSR.Screens
             double max = MaximumStars.Value;
             bool preferTagged = PreferTaggedMaps.Value;
             bool matchBpm = MatchBpm.Value;
-            finder.PurityAdjustments = Feedback.PurityAdjustments;
 
             // Only the feed's thread touches these.
             var played = new List<Skillset>();
@@ -2392,7 +2353,7 @@ namespace osu.Game.OsuSR.Screens
             int length = versus is { Role: VersusRole.Guest } && versusConfig != null ? versusConfig.SeriesLength : SeriesLength.Value;
             statusText.Text = infinite ? "Série infinie (Échap pour quitter)" : $"Série de {length} passage(s)";
 
-            var player = new SeriesPlayer(finder, composite, first.Part, first.Slot, feed, Feedback, AdaptiveDifficulty.Value && !versusPlaying, versusPlaying ? versus : null);
+            var player = new SeriesPlayer(finder, composite, first.Part, first.Slot, feed, AdaptiveDifficulty.Value && !versusPlaying, versusPlaying ? versus : null);
 
             LoadComponentAsync(player, _ =>
             {

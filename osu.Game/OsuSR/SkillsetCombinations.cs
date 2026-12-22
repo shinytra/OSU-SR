@@ -75,7 +75,7 @@ namespace osu.Game.OsuSR
         /// <summary>
         /// The share of a part's notes a skillset needs for a part found for another skillset to be played for it (alternate mode, see <see cref="PlayableAs"/>):
         /// what the finder asks of the skillset's own parts (SkillsetSegmentFinder.DefaultMinimumPurity, checked by a test).
-        /// A part found for a skillset was already found with the purity it needs (with the player's adjustments): it is not checked again.
+        /// A part found for a skillset was already found with the purity it needs: it is not checked again.
         /// </summary>
         /// <remarks>
         /// OSU SR: was 40 % for the note skillsets: a jumps part with 40 % of bursts was played as a bursts part, with fewer bursts than any part found for bursts.

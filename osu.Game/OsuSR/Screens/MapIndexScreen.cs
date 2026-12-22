@@ -41,7 +41,6 @@ namespace osu.Game.OsuSR.Screens
 
         private readonly SegmentCache cache;
         private readonly ISkillsetSegmentFinder finder;
-        private readonly IReadOnlyDictionary<Skillset, double> adjustments;
         private readonly bool includeUnknown;
 
         [Resolved]
@@ -74,11 +73,10 @@ namespace osu.Game.OsuSR.Screens
         private LibraryMap? selected;
         private int filterVersion;
 
-        public MapIndexScreen(SegmentCache cache, ISkillsetSegmentFinder finder, IReadOnlyDictionary<Skillset, double> adjustments, bool includeUnknown)
+        public MapIndexScreen(SegmentCache cache, ISkillsetSegmentFinder finder, bool includeUnknown)
         {
             this.cache = cache;
             this.finder = finder;
-            this.adjustments = adjustments;
             this.includeUnknown = includeUnknown;
         }
 
@@ -301,7 +299,7 @@ namespace osu.Game.OsuSR.Screens
         }
 
         private bool hasIndexedSections(LibraryMap map)
-            => cache.Overrides.HasOverrides(map.Hash) || Enum.GetValues<Skillset>().Any(s => cache.TryGet(map.Hash, s, adjustments.GetValueOrDefault(s), out var found) && found.Count > 0);
+            => cache.Overrides.HasOverrides(map.Hash) || Enum.GetValues<Skillset>().Any(s => cache.TryGet(map.Hash, s, out var found) && found.Count > 0);
 
         private void changePage(int delta)
         {
@@ -339,7 +337,7 @@ namespace osu.Game.OsuSR.Screens
 
             foreach (var skillset in Enum.GetValues<Skillset>())
             {
-                if (cache.TryGet(map.Hash, skillset, adjustments.GetValueOrDefault(skillset), out var segments))
+                if (cache.TryGet(map.Hash, skillset, out var segments))
                     found.AddRange(segments);
             }
 

@@ -32,14 +32,7 @@ namespace osu.Game.OsuSR.Screens
         /// </summary>
         public const double EXIT_DELAY = 1000;
 
-        /// <summary>The key that reports the current segment as wrongly classified.</summary>
-        public const Key MISCLASSIFIED_KEY = Key.F7;
-
         public readonly MapSegment Segment;
-
-        private readonly SegmentFeedbackStore? feedback;
-        private OsuSpriteText feedbackText = null!;
-        private bool reported;
 
         // No leaderboard during training.
         [Cached(typeof(IGameplayLeaderboardProvider))]
@@ -54,8 +47,7 @@ namespace osu.Game.OsuSR.Screens
         public double CurrentGameplayTime => GameplayClockContainer.CurrentTime;
 
         /// <param name="segment">The segment to play.</param>
-        /// <param name="feedback">Where "wrongly classified" reports go. Reports are ignored when null.</param>
-        public SegmentPlayer(MapSegment segment, SegmentFeedbackStore? feedback = null)
+        public SegmentPlayer(MapSegment segment)
             : base(new PlayerConfiguration
             {
                 ShowResults = false,
@@ -64,21 +56,11 @@ namespace osu.Game.OsuSR.Screens
             })
         {
             Segment = segment;
-            this.feedback = feedback;
         }
 
         protected override void LoadComplete()
         {
             base.LoadComplete();
-
-            AddInternal(feedbackText = new OsuSpriteText
-            {
-                Anchor = Anchor.BottomCentre,
-                Origin = Anchor.BottomCentre,
-                Y = -20,
-                Font = OsuFont.Default.With(size: 20),
-                Alpha = 0,
-            });
 
             ScoreProcessor.HasCompleted.BindValueChanged(completed =>
             {
@@ -87,21 +69,6 @@ namespace osu.Game.OsuSR.Screens
 
                 Scheduler.AddDelayed(finish, EXIT_DELAY);
             });
-        }
-
-        protected override bool OnKeyDown(KeyDownEvent e)
-        {
-            if (e.Key == MISCLASSIFIED_KEY && !e.Repeat && feedback != null && !reported)
-            {
-                reported = true;
-                double adjustment = feedback.ReportMisclassified(Segment, Beatmap.Value.BeatmapInfo);
-
-                feedbackText.Text = $"Noté « mal classé » ({Segment.FoundSkillset.GetDescription()} sera plus strict : +{adjustment:P0})";
-                feedbackText.FadeIn(100).Then().Delay(2500).FadeOut(500);
-                return true;
-            }
-
-            return base.OnKeyDown(e);
         }
 
         protected override void StartGameplay()

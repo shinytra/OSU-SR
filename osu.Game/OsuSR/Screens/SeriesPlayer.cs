@@ -56,11 +56,9 @@ namespace osu.Game.OsuSR.Screens
         private readonly ISkillsetSegmentFinder finder;
         private readonly IBeatmap composite;
         private readonly SeriesFeed feed;
-        private readonly SegmentFeedbackStore? feedback;
         private readonly bool adaptive;
         private readonly VersusSession? versus;
         private double lastScoreSent = double.MinValue;
-        private readonly HashSet<int> reported = new HashSet<int>();
 
         private readonly List<Track> tracks = new List<Track>();
         private readonly List<BindableDouble> tempos = new List<BindableDouble>();
@@ -77,7 +75,6 @@ namespace osu.Game.OsuSR.Screens
         private bool diedReported;
         private bool naturalEnd;
 
-        private OsuSpriteText feedbackText = null!;
         private OsuSpriteText partInfoText = null!;
 
         [Cached(typeof(IGameplayLeaderboardProvider))]
@@ -102,10 +99,9 @@ namespace osu.Game.OsuSR.Screens
         /// <param name="first">The part the series starts with, already in the beatmap.</param>
         /// <param name="firstSlot">Its slot on the timeline.</param>
         /// <param name="feed">Where the next parts come from.</param>
-        /// <param name="feedback">Where "wrongly classified" reports go. Reports are ignored when null.</param>
         /// <param name="adaptive">Whether the difficulty of the next parts follows how well the player did on the last ones.</param>
         /// <param name="versus">The versus game this series is part of: the score is sent to the opponent and theirs is shown.</param>
-        public SeriesPlayer(ISkillsetSegmentFinder finder, IBeatmap composite, SeriesPart first, SeriesSlot firstSlot, SeriesFeed feed, SegmentFeedbackStore? feedback = null, bool adaptive = false,
+        public SeriesPlayer(ISkillsetSegmentFinder finder, IBeatmap composite, SeriesPart first, SeriesSlot firstSlot, SeriesFeed feed, bool adaptive = false,
                             VersusSession? versus = null)
             : base(new PlayerConfiguration
             {
@@ -117,7 +113,6 @@ namespace osu.Game.OsuSR.Screens
             this.finder = finder;
             this.composite = composite;
             this.feed = feed;
-            this.feedback = feedback;
             this.adaptive = adaptive;
             this.versus = versus;
 
@@ -143,15 +138,6 @@ namespace osu.Game.OsuSR.Screens
         protected override void LoadComplete()
         {
             base.LoadComplete();
-
-            AddInternal(feedbackText = new OsuSpriteText
-            {
-                Anchor = Anchor.BottomCentre,
-                Origin = Anchor.BottomCentre,
-                Y = -20,
-                Font = OsuFont.Default.With(size: 20),
-                Alpha = 0,
-            });
 
             // What the current part is (for checking that the detection is right): its skillset and how much of it really is that skillset.
             AddInternal(partInfoText = new OsuSpriteText
@@ -483,27 +469,6 @@ namespace osu.Game.OsuSR.Screens
                 if (!track.IsRunning && !track.HasCompleted)
                     track.Start();
             }
-        }
-
-        protected override bool OnKeyDown(KeyDownEvent e)
-        {
-            if (e.Key == SegmentPlayer.MISCLASSIFIED_KEY && !e.Repeat && feedback != null)
-            {
-                int part = SeriesTimeline.PartAt(slots, GameplayClockContainer.CurrentTime);
-
-                if (reported.Add(part))
-                {
-                    var segment = parts[part].Segment;
-                    double adjustment = feedback.ReportMisclassified(segment, parts[part].Beatmap.BeatmapInfo);
-
-                    feedbackText.Text = $"Noté « mal classé » ({segment.FoundSkillset.GetDescription()} sera plus strict : +{adjustment:P0})";
-                    feedbackText.FadeIn(100).Then().Delay(2500).FadeOut(500);
-                }
-
-                return true;
-            }
-
-            return base.OnKeyDown(e);
         }
 
         public override bool OnExiting(ScreenExitEvent e)

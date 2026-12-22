@@ -65,11 +65,6 @@ namespace osu.Game.Rulesets.Osu.OsuSR
         /// <summary>How far (ms) an edge may move when snapping to a bar line.</summary>
         public double MaximumSnap { get; init; } = 4_000;
 
-        /// <summary>The highest minimum purity a skillset can get from adjustments.</summary>
-        public const double MAXIMUM_PURITY = 0.95;
-
-        public IReadOnlyDictionary<Skillset, double> PurityAdjustments { get; set; } = new Dictionary<Skillset, double>();
-
         /// <summary>Overrides every skillset's minimum purity (for tests).</summary>
         public double? MinimumPurity { get; init; }
 
@@ -572,11 +567,11 @@ namespace osu.Game.Rulesets.Osu.OsuSR
             => sums.ToDictionary(p => p.Key, p => Math.Round(p.Value.Purity(first, last), 4));
 
         private double minimumPurityFor(Skillset skillset)
-            => MinimumPurity ?? Math.Min(MAXIMUM_PURITY, DefaultMinimumPurity(skillset) + PurityAdjustments.GetValueOrDefault(skillset));
+            => MinimumPurity ?? DefaultMinimumPurity(skillset);
 
-        /// <summary>Long streams segments are as strict as streams' "wrongly classified" reports make them.</summary>
+        /// <summary>Long streams segments' minimum purity.</summary>
         private double longMinimumPurity
-            => MinimumPurity ?? Math.Min(MAXIMUM_PURITY, LONG_MINIMUM_PURITY + PurityAdjustments.GetValueOrDefault(Skillset.Streams));
+            => MinimumPurity ?? LONG_MINIMUM_PURITY;
 
         /// <summary>
         /// How much less pure (share of the notes) than the part itself its pre-drop and post-drop may make it, on top of keeping the skillset's minimum purity:
