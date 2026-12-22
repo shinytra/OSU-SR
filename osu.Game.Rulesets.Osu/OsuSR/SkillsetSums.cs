@@ -50,6 +50,9 @@ namespace osu.Game.Rulesets.Osu.OsuSR
             return total > 1e-9 ? Math.Clamp((matchingLoad[last + 1] - matchingLoad[first]) / total, 0, 1) : Purity(first, last);
         }
 
+        /// <summary>Difficulty of all the notes, matching or not.</summary>
+        public double Load(int first, int last) => load[last + 1] - load[first];
+
         /// <summary>Difficulty of the matching notes.</summary>
         public double Difficulty(int first, int last) => difficulty[last + 1] - difficulty[first];
 

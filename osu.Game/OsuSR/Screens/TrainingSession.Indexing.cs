@@ -282,6 +282,7 @@ namespace osu.Game.OsuSR.Screens
             if (missing.Length > 0)
             {
                 // Analysed and rated in one go: one analysis of the map for all of its parts.
+                // (The finder chooses the few parts it keeps of a map among those of every skillset, whichever are missing: they fit the ones that aren't.)
                 var found = rate
                     ? finder.FindRefinedSegments(working, missing, 3, token)
                     : finder.FindSegments(working, missing, 3, token);

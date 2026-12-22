@@ -2,6 +2,7 @@
 // See the LICENCE file in the repository root for full licence text.
 
 using System.Collections.Generic;
+using System.Linq;
 using NUnit.Framework;
 using osu.Framework.Testing;
 using osu.Game.OsuSR;
@@ -54,6 +55,24 @@ namespace osu.Game.Tests.NonVisual.OsuSR
             cache.Set("abc", Skillset.Jumps, new[] { segment() });
 
             Assert.That(cache.TryGet("changed", Skillset.Jumps, out _), Is.False);
+        }
+
+        [Test]
+        public void TestThePlayersSectionsAreNotLimited()
+        {
+            using var storage = new TemporaryNativeStorage("osu-sr-cache");
+            var cache = new SegmentCache(storage);
+
+            // As many sections as the finder keeps of a map, and more that the player added: all of them are played.
+            var found = Enumerable.Range(0, SkillsetCombinations.MAX_SECTIONS_PER_MAP)
+                                  .Select(i => segment(4) with { StartTime = i * 20_000, FirstObjectTime = i * 20_000 + 2000, EndTime = i * 20_000 + 14_000 }).ToList();
+            cache.Set("abc", Skillset.Jumps, found);
+
+            for (int i = 0; i < 2; i++)
+                cache.Overrides.Add("abc", SegmentOverrides.CreateManual(Skillset.Jumps, 200_000 + i * 20_000, 212_000 + i * 20_000, 5, 60));
+
+            Assert.That(cache.WithOverrides("abc", Skillset.Jumps, found), Has.Count.EqualTo(SkillsetCombinations.MAX_SECTIONS_PER_MAP + 2));
+            Assert.That(cache.TryGet("abc", Skillset.Jumps, out var kept) && kept.Count == found.Count);
         }
     }
 }

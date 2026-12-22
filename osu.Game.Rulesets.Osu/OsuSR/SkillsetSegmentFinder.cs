@@ -97,17 +97,17 @@ namespace osu.Game.Rulesets.Osu.OsuSR
         /// <summary>Share of a segment's notes a skillset needs to count as one of the segment's labels (see <see cref="MapSegment.Labels"/>).</summary>
         public double SignificantShare { get; init; } = SkillsetCombinations.SIGNIFICANT_SHARE;
 
-        // OSU SR: the scarce skillsets keep a few more parts per map than asked for (see SkillsetCombinations.SegmentsPerMap), here and in FindRefinedSegments.
+        // OSU SR: whatever is asked for, the segments of a map are chosen among those of every skillset (see SelectSegments), here and in FindRefinedSegments.
         IReadOnlyList<MapSegment> ISkillsetSegmentFinder.FindSegments(IWorkingBeatmap beatmap, Skillset skillset, int maxSegments, CancellationToken cancellationToken)
-            => FindAllSegments(profileOf(beatmap, cancellationToken), skillset, SkillsetCombinations.SegmentsPerMap(skillset, maxSegments));
+            => SelectSegments(profileOf(beatmap, cancellationToken), maxSegments)[skillset];
 
         public IReadOnlyDictionary<Skillset, IReadOnlyList<MapSegment>> FindSegments(IWorkingBeatmap beatmap, IEnumerable<Skillset> skillsets, int maxSegments,
                                                                                      CancellationToken cancellationToken = default)
         {
-            var profile = profileOf(beatmap, cancellationToken);
+            var selected = SelectSegments(profileOf(beatmap, cancellationToken), maxSegments);
 
             return skillsets.Distinct()
-                            .Select(s => (Skillset: s, Segments: FindAllSegments(profile, s, SkillsetCombinations.SegmentsPerMap(s, maxSegments))))
+                            .Select(s => (Skillset: s, Segments: selected[s]))
                             .Where(r => r.Segments.Count > 0)
                             .ToDictionary(r => r.Skillset, r => r.Segments);
         }
@@ -198,35 +198,52 @@ namespace osu.Game.Rulesets.Osu.OsuSR
         /// <summary>
         /// Returns up to <paramref name="maxSegments"/> non-overlapping segments, hardest first, for the given skillset.
         /// These are the regular segments: <see cref="FindAllSegments"/> adds the long and mixed ones.
+        /// What is kept of a map also depends on its other skillsets (see <see cref="SelectSegments"/>).
         /// </summary>
         public IReadOnlyList<MapSegment> FindSegments(SkillsetProfile profile, Skillset skillset, int maxSegments = 3)
+            => segmentsOf(findRegular(profile, skillset, maxSegments));
+
+        private static IReadOnlyList<MapSegment> segmentsOf(IReadOnlyList<FoundSection> found) => found.Select(f => f.Segment).ToArray();
+
+        private IReadOnlyList<FoundSection> findRegular(SkillsetProfile profile, Skillset skillset, int maxSegments)
         {
             if (profile.Objects.Count == 0 || maxSegments <= 0)
-                return Array.Empty<MapSegment>();
+                return Array.Empty<FoundSection>();
 
+            return search(profile, skillset, sumsOf(profile)[skillset], SegmentLength, maxSegments, regularTest(profile, skillset), false, false);
+        }
+
+        /// <summary>Whether the objects from one to another are a regular segment of a skillset.</summary>
+        private Func<int, int, bool> regularTest(SkillsetProfile profile, Skillset skillset)
+        {
             var sums = sumsOf(profile);
             var own = sums[skillset];
             double minimumPurity = minimumPurityFor(skillset);
             var jumps = sums[Skillset.Jumps];
 
-            bool accepts(int first, int last) => SectionFit.IsRegular(skillset, own.Share(first, last), jumps.Purity(first, last), minimumPurity);
-
-            return search(profile, skillset, own, SegmentLength, maxSegments, accepts, false, false);
+            return (first, last) => SectionFit.IsRegular(skillset, own.Share(first, last), jumps.Purity(first, last), minimumPurity);
         }
 
         /// <summary>
         /// Long streams segments (20 to 30 s mostly in streams of <see cref="PatternClassifier.DEATHSTREAM_LENGTH"/>+ notes), hardest first:
         /// what the "long" option of <see cref="Skillset.Streams"/> plays (it used to be the stamina skillset).
         /// </summary>
-        public IReadOnlyList<MapSegment> FindLongSegments(SkillsetProfile profile, int maxSegments = 3)
+        public IReadOnlyList<MapSegment> FindLongSegments(SkillsetProfile profile, int maxSegments = 3) => segmentsOf(findLong(profile, maxSegments));
+
+        private IReadOnlyList<FoundSection> findLong(SkillsetProfile profile, int maxSegments)
         {
             if (profile.Objects.Count == 0 || maxSegments <= 0)
-                return Array.Empty<MapSegment>();
+                return Array.Empty<FoundSection>();
 
+            return search(profile, Skillset.Streams, longSumsOf(profile), LongSegmentLength, maxSegments, longTest(profile), true, false);
+        }
+
+        private Func<int, int, bool> longTest(SkillsetProfile profile)
+        {
             var own = longSumsOf(profile);
             double minimumPurity = longMinimumPurity;
 
-            return search(profile, Skillset.Streams, own, LongSegmentLength, maxSegments, (first, last) => own.Share(first, last) >= minimumPurity, true, false);
+            return (first, last) => own.Share(first, last) >= minimumPurity;
         }
 
         /// <summary>
@@ -235,9 +252,12 @@ namespace osu.Game.Rulesets.Osu.OsuSR
         /// Whether they fit a given combo is decided when picking (<see cref="SkillsetCombinations.IsComboMatch"/>), from their shares and stars.
         /// </summary>
         public IReadOnlyList<MapSegment> FindMixedSegments(SkillsetProfile profile, Skillset skillset, int maxSegments = 2)
+            => segmentsOf(findMixed(profile, skillset, maxSegments));
+
+        private IReadOnlyList<FoundSection> findMixed(SkillsetProfile profile, Skillset skillset, int maxSegments)
         {
             if (profile.Objects.Count == 0 || maxSegments <= 0)
-                return Array.Empty<MapSegment>();
+                return Array.Empty<FoundSection>();
 
             var sums = sumsOf(profile);
             var own = sums[skillset];
@@ -245,7 +265,7 @@ namespace osu.Game.Rulesets.Osu.OsuSR
 
             // OSU SR: a combo's share is a regular part's share for these (tech, sliders, reading): the parts for combos are their regular ones.
             if (minimumPurity <= SkillsetCombinations.COMBO_MIN_SHARE)
-                return Array.Empty<MapSegment>();
+                return Array.Empty<FoundSection>();
 
             var family = SkillsetCombinations.FamilyOf(skillset).ToHashSet();
             var partners = sums.Where(p => !family.Contains(p.Key)).Select(p => p.Value).ToArray();
@@ -267,14 +287,16 @@ namespace osu.Game.Rulesets.Osu.OsuSR
         }
 
         /// <summary>The regular segments of a skillset, then its long ones (streams only), then its mixed ones (see <see cref="MapSegment.Long"/>, <see cref="MapSegment.Mixed"/>).</summary>
-        public IReadOnlyList<MapSegment> FindAllSegments(SkillsetProfile profile, Skillset skillset, int maxSegments = 3)
+        public IReadOnlyList<MapSegment> FindAllSegments(SkillsetProfile profile, Skillset skillset, int maxSegments = 3) => segmentsOf(findAll(profile, skillset, maxSegments));
+
+        private IReadOnlyList<FoundSection> findAll(SkillsetProfile profile, Skillset skillset, int maxSegments)
         {
-            var all = FindSegments(profile, skillset, maxSegments).ToList();
+            var all = findRegular(profile, skillset, maxSegments).ToList();
 
             if (skillset == Skillset.Streams)
-                all.AddRange(FindLongSegments(profile, maxSegments));
+                all.AddRange(findLong(profile, maxSegments));
 
-            all.AddRange(FindMixedSegments(profile, skillset, Math.Min(maxSegments, MaximumMixedSegments)));
+            all.AddRange(findMixed(profile, skillset, Math.Min(maxSegments, MaximumMixedSegments)));
             return all;
         }
     }

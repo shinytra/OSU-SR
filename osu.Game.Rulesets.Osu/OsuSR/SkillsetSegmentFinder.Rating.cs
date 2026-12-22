@@ -248,7 +248,9 @@ namespace osu.Game.Rulesets.Osu.OsuSR
                                                                                             CancellationToken cancellationToken = default)
         {
             var profile = profileOf(beatmap, cancellationToken);
-            var found = skillsets.Distinct().ToDictionary(s => s, s => FindAllSegments(profile, s, SkillsetCombinations.SegmentsPerMap(s, maxSegments)));
+            // (Chosen before anything is rated, which is what takes time.)
+            var selected = SelectSegments(profile, maxSegments);
+            var found = skillsets.Distinct().ToDictionary(s => s, s => selected[s]);
             var all = found.Values.SelectMany(l => l).ToList();
             var refined = all.Count == 0 ? all : refineSegments(profile, beatmap, all, cancellationToken);
 

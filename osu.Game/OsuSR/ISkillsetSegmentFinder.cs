@@ -19,6 +19,8 @@ namespace osu.Game.OsuSR
         /// Returns up to <paramref name="maxSegments"/> non-overlapping regular segments, hardest first, followed by the long ones (streams only,
         /// see <see cref="MapSegment.Long"/>) and the mixed ones for the combo mode (see <see cref="MapSegment.Mixed"/>).
         /// The scarce skillsets get a few more regular segments than <paramref name="maxSegments"/> (see <see cref="SkillsetCombinations.SegmentsPerMap"/>), here and in the other finding methods.
+        /// A map has at most <see cref="SkillsetCombinations.MAX_SECTIONS_PER_MAP"/> different sections, all skillsets together: they are always chosen among those of every skillset,
+        /// so the result for a skillset is the same whichever others are asked for.
         /// </summary>
         IReadOnlyList<MapSegment> FindSegments(IWorkingBeatmap beatmap, Skillset skillset, int maxSegments, CancellationToken cancellationToken = default);
 

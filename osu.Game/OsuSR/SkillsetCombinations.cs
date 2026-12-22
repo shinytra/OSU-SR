@@ -194,6 +194,28 @@ namespace osu.Game.OsuSR
         }
 
         /// <summary>
+        /// How many different parts of a map the finder keeps, all skillsets together: the same first and last objects are one part (see <see cref="MapSegment.IsSameSection"/>),
+        /// however many skillsets it is kept for. Long and mixed ones count too. What the player adds or changes (<see cref="SegmentOverrides"/>) doesn't.
+        /// </summary>
+        /// <remarks>OSU SR: there was no limit but the ones per skillset: a long map with a bit of everything was cut into 20 parts and more, mostly over each other.</remarks>
+        public const int MAX_SECTIONS_PER_MAP = 5;
+
+        /// <summary>
+        /// The skillsets from the one that the fewest maps have parts of to the most common one: who goes first when a map has more parts than <see cref="MAX_SECTIONS_PER_MAP"/>.
+        /// </summary>
+        public static readonly IReadOnlyList<Skillset> RAREST_FIRST = new[]
+        {
+            Skillset.Alt, Skillset.SpacedStreams, Skillset.Streams, Skillset.Sliders, Skillset.FingerControl,
+            Skillset.Tech, Skillset.LowAr, Skillset.Reading, Skillset.Bursts, Skillset.Jumps,
+        };
+
+        /// <summary>
+        /// The skillsets that hardly any map has parts of (a few maps in a hundred, where most have jumps): all the good parts of them that a map has are kept
+        /// before second parts of the others.
+        /// </summary>
+        public static readonly IReadOnlyList<Skillset> RAREST_SKILLSETS = new[] { Skillset.Alt, Skillset.SpacedStreams };
+
+        /// <summary>
         /// Skillsets that few maps have parts of: the finder keeps more parts of them per map (see <see cref="SegmentsPerMap"/>), so a session has more than a handful to pick from.
         /// </summary>
         public static readonly IReadOnlyList<Skillset> SCARCE_SKILLSETS = new[]
@@ -205,7 +227,10 @@ namespace osu.Game.OsuSR
         /// <summary>How many more parts per map the <see cref="SCARCE_SKILLSETS"/> get. Each part of a map is analysed and rated, so this stays small.</summary>
         public const int SCARCE_EXTRA_SEGMENTS = 2;
 
-        /// <summary>How many regular parts of a skillset the finder keeps per map, when <paramref name="common"/> is what the common skillsets get.</summary>
+        /// <summary>
+        /// How many regular parts of a skillset the finder keeps per map at most, when <paramref name="common"/> is what the common skillsets get.
+        /// All the skillsets of a map share <see cref="MAX_SECTIONS_PER_MAP"/> parts, so a skillset only gets that many when the others leave them.
+        /// </summary>
         public static int SegmentsPerMap(Skillset skillset, int common) => SCARCE_SKILLSETS.Contains(skillset) && common < int.MaxValue - SCARCE_EXTRA_SEGMENTS ? common + SCARCE_EXTRA_SEGMENTS : common;
 
         /// <summary>Whether a part is a combo of the picked skillsets (see <see cref="SectionFit.Combo"/>, which also says why).</summary>

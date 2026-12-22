@@ -23,22 +23,21 @@ namespace osu.Game.Rulesets.Osu.OsuSR
         /// OSU SR: this used to try windows of 10, 15 and 20 s from every note, then cut their edges and move them to the bars. What is scored and accepted is now exactly
         /// what is found: nothing moves an edge afterwards.
         /// </remarks>
-        private IReadOnlyList<MapSegment> search(SkillsetProfile profile, Skillset skillset, SkillsetSums own, (double Minimum, double Maximum) length, int maxSegments,
+        private IReadOnlyList<FoundSection> search(SkillsetProfile profile, Skillset skillset, SkillsetSums own, (double Minimum, double Maximum) length, int maxSegments,
                                                  Func<int, int, bool> accepts, bool isLong, bool isMixed)
         {
             var objects = profile.Objects;
 
             // Most maps have nothing at all of some skillsets.
             if (own.Matching(0, objects.Count - 1) < MinimumMatchingObjects)
-                return Array.Empty<MapSegment>();
+                return Array.Empty<FoundSection>();
 
-            var sums = sumsOf(profile);
             var grid = gridOf(profile);
-            var candidates = new List<(int First, int Last, double Length, double Sustained, double Score)>();
+            var candidates = new List<(int From, int To, double Sustained, double Score)>();
             var rates = grid.RatesOf(own);
 
             if (grid.Edges.Count < 2)
-                return Array.Empty<MapSegment>();
+                return Array.Empty<FoundSection>();
 
             // A map shorter than the minimum is a part of its own (not a long one).
             double minimum = isLong ? length.Minimum : Math.Min(length.Minimum, grid.Edges[^1] - grid.Edges[0]);
@@ -66,17 +65,16 @@ namespace osu.Game.Rulesets.Osu.OsuSR
                     if (grid.HasBreak(first, last) || !accepts(first, last))
                         continue;
 
-                    double sustained = rates.Sustained(from, to) * (1 - grid.DeadTime(first, last) / span);
-                    double score = sustained * own.Share(first, last) * Math.Pow(span / 20_000, LENGTH_EXPONENT);
-                    candidates.Add((first, last, span, sustained, score));
+                    double sustained = sustainedOf(grid, rates, from, to);
+                    candidates.Add((from, to, sustained, scoreOf(grid, own, sustained, from, to)));
                 }
             }
 
-            var picked = new List<MapSegment>();
+            var picked = new List<FoundSection>();
             double best = 0;
 
             // (Two stretches can have the same objects, or the same score in a map that repeats itself: the first one of the map.)
-            foreach (var (first, last, span, sustained, score) in candidates.OrderByDescending(c => c.Score).ThenBy(c => c.First).ThenBy(c => c.Last))
+            foreach (var (from, to, sustained, score) in candidates.OrderByDescending(c => c.Score).ThenBy(c => grid.ObjectsBetween(c.From, c.To)))
             {
                 if (picked.Count >= maxSegments)
                     break;
@@ -86,40 +84,61 @@ namespace osu.Game.Rulesets.Osu.OsuSR
                 else if (sustained < best * MINIMUM_OF_BEST)
                     continue;
 
-                double start = startOf(first);
-                double end = objects[last].EndTime;
+                var (first, last) = grid.ObjectsBetween(from, to);
 
-                if (picked.Any(p => start < p.EndTime + MinimumGap && p.StartTime < end + MinimumGap))
+                if (picked.Any(p => tooClose(p.Segment, startOf(profile, first), objects[last].EndTime)))
                     continue;
 
-                picked.Add(createSegment(first, last, span, score));
+                picked.Add(new FoundSection(createSegment(profile, skillset, from, to, score, isLong, isMixed), from, to));
             }
 
             return picked;
+        }
 
-            double startOf(int first) => Math.Max(0, startTimeFor(profile.Timing, objects[first].StartTime));
+        /// <summary>A segment, with the edges of the map's grid (see <see cref="PhraseGrid"/>) it goes from and to.</summary>
+        private record FoundSection(MapSegment Segment, int From, int To);
 
-            MapSegment createSegment(int first, int last, double span, double score)
+        /// <summary>Whether a segment is over, or within <see cref="MinimumGap"/> of, what goes from a time to another.</summary>
+        private bool tooClose(MapSegment segment, double start, double end) => start < segment.EndTime + MinimumGap && segment.StartTime < end + MinimumGap;
+
+        private static double sustainedOf(PhraseGrid grid, StepRates rates, int from, int to)
+        {
+            var (first, last) = grid.ObjectsBetween(from, to);
+            return rates.Sustained(from, to) * (1 - grid.DeadTime(first, last) / (grid.Edges[to] - grid.Edges[from]));
+        }
+
+        private static double scoreOf(PhraseGrid grid, SkillsetSums own, double sustained, int from, int to)
+        {
+            var (first, last) = grid.ObjectsBetween(from, to);
+            return sustained * own.Share(first, last) * Math.Pow((grid.Edges[to] - grid.Edges[from]) / 20_000, LENGTH_EXPONENT);
+        }
+
+        private double startOf(SkillsetProfile profile, int first) => Math.Max(0, startTimeFor(profile.Timing, profile.Objects[first].StartTime));
+
+        private MapSegment createSegment(SkillsetProfile profile, Skillset skillset, int from, int to, double score, bool isLong, bool isMixed)
+        {
+            var sums = sumsOf(profile);
+            var grid = gridOf(profile);
+            var (first, last) = grid.ObjectsBetween(from, to);
+
+            var scores = sums.ToDictionary(p => p.Key, p => p.Value.Score(first, last, grid.Edges[to] - grid.Edges[from]));
+            scores[skillset] = score;
+
+            return new MapSegment
             {
-                var scores = sums.ToDictionary(p => p.Key, p => p.Value.Score(first, last, span));
-                scores[skillset] = score;
-
-                return new MapSegment
-                {
-                    Skillset = skillset,
-                    StartTime = startOf(first),
-                    FirstObjectTime = objects[first].StartTime,
-                    EndTime = objects[last].EndTime,
-                    ObjectCount = last - first + 1,
-                    Scores = scores,
-                    // OSU SR: always the share of its own skillset, like Shares: a long part had the share of its 33+ note streams only, shown as "x % of streams".
-                    Purity = sums[skillset].Purity(first, last),
-                    Labels = labelsOf(sums, first, last),
-                    Shares = sharesOf(sums, first, last),
-                    Long = isLong,
-                    Mixed = isMixed,
-                };
-            }
+                Skillset = skillset,
+                StartTime = startOf(profile, first),
+                FirstObjectTime = profile.Objects[first].StartTime,
+                EndTime = profile.Objects[last].EndTime,
+                ObjectCount = last - first + 1,
+                Scores = scores,
+                // OSU SR: always the share of its own skillset, like Shares: a long part had the share of its 33+ note streams only, shown as "x % of streams".
+                Purity = sums[skillset].Purity(first, last),
+                Labels = labelsOf(sums, first, last),
+                Shares = sharesOf(sums, first, last),
+                Long = isLong,
+                Mixed = isMixed,
+            };
         }
 
         // OSU SR: the prefix sums of a map only depend on its profile, not on the skillset asked for: they are made once per map

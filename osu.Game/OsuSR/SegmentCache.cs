@@ -32,8 +32,9 @@ namespace osu.Game.OsuSR
         /// 12: star ratings on the scale of whole maps (a part is rated as if it went on, with warm strains); the purity of a long part is its share of streams.
         /// 13: note labels that one note a bit off doesn't change; parts of 8 to 30 s from bar line to bar line, as long as their pattern lasts, by sustained difficulty;
         /// mostly their skillset in difficulty too.
+        /// 14: more alt; at most <see cref="SkillsetCombinations.MAX_SECTIONS_PER_MAP"/> different sections per map, chosen among those of every skillset.
         /// </remarks>
-        public const int VERSION = 13;
+        public const int VERSION = 14;
 
         private const string directory = "osu-sr";
         private const string cache_file = "segment-cache.json";

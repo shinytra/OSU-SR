@@ -88,6 +88,7 @@ namespace osu.Game.OsuSR
     /// <item>when it is extended to be played, <see cref="PlayedMinimumShare"/>.</item>
     /// </list>
     /// The numbers are those of <see cref="SkillsetCombinations"/>, which also has what the skillsets are to each other (families, labels, the dominant one).
+    /// Which of the good enough sections of a map are kept (at most <see cref="SkillsetCombinations.MAX_SECTIONS_PER_MAP"/>) is up to the finder: it depends on the others.
     /// What a session does with several sections that fit (alternating, not repeating itself, the player's corrections) isn't decided here.
     /// </remarks>
     public record SectionFit

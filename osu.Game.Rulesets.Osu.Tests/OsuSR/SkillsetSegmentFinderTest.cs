@@ -1362,6 +1362,116 @@ namespace osu.Game.Rulesets.Osu.Tests.OsuSR
             Assert.That(found[Skillset.LowAr].Count(s => !s.Mixed), Is.EqualTo(3 + SkillsetCombinations.SCARCE_EXTRA_SEGMENTS));
         }
 
+        /// <summary>14 s passages of jumps, streams, slow streams (alt), stacks, kicksliders and bursts, with a break after each, over and over.</summary>
+        private static TestWorkingBeatmap mapWithABitOfEverything(int rounds)
+        {
+            var objects = new List<HitObject>();
+            double time = 0;
+
+            void add(IEnumerable<HitObject> passage)
+            {
+                objects.AddRange(passage);
+                time += 18_000;
+            }
+
+            for (int round = 0; round < rounds; round++)
+            {
+                add(squareJumps(time, 84));
+                add(stream(time, 168, 30));
+                add(bigCircle(time, 110, beat * 3 / 8));
+                add(stackedNotes(time, 84));
+                add(Enumerable.Range(0, 42).Select(i => (HitObject)slider(time + i * beat, 60, 0, 2)));
+                add(Enumerable.Range(0, 14).SelectMany(i => stream(time + i * beat * 3, 5, 30)));
+            }
+
+            return createBeatmap(objects, approachRate: 8);
+        }
+
+        private static List<MapSegment> sectionsOf(IEnumerable<IReadOnlyList<MapSegment>> found)
+        {
+            var sections = new List<MapSegment>();
+
+            foreach (var segment in found.SelectMany(l => l))
+            {
+                if (!sections.Any(segment.IsSameSection))
+                    sections.Add(segment);
+            }
+
+            return sections;
+        }
+
+        [Test]
+        public void TestAMapIsNotCutIntoMoreThanFiveSections([Values(1, 3)] int rounds)
+        {
+            var beatmap = mapWithABitOfEverything(rounds);
+            var profile = finder.Analyse(beatmap);
+            var everything = Enum.GetValues<Skillset>();
+
+            // Without the limit there are many more.
+            Assert.That(sectionsOf(everything.Select(s => finder.FindAllSegments(profile, s))), Has.Count.GreaterThan(SkillsetCombinations.MAX_SECTIONS_PER_MAP));
+
+            var found = finder.FindRefinedSegments(beatmap, everything, 3);
+            Assert.That(sectionsOf(found.Values), Has.Count.EqualTo(SkillsetCombinations.MAX_SECTIONS_PER_MAP));
+
+            foreach (var (skillset, segments) in found)
+            {
+                Assert.That(segments.All(s => s.Skillset == skillset && s.StarRating != null));
+                Assert.That(segments.Where(s => !s.Mixed).All(s => s.Purity >= SkillsetCombinations.MinimumShare(skillset)));
+            }
+
+            // The same ones whatever is asked for, in whatever order: the index and a session may ask for some of the skillsets only.
+            foreach (var skillset in everything)
+            {
+                var alone = ((ISkillsetSegmentFinder)finder).FindSegments(beatmap, skillset, 3);
+                var some = finder.FindRefinedSegments(beatmap, new[] { skillset }, 3)[skillset];
+
+                Assert.That(alone.Select(s => s.ToString()), Is.EqualTo(finder.SelectSegments(profile)[skillset].Select(s => s.ToString())));
+                Assert.That(some.Select(s => s.ToString()), Is.EqualTo(found[skillset].Select(s => s.ToString())));
+            }
+        }
+
+        [Test]
+        public void TestARareSkillsetKeepsItsSectionAmongJumps()
+        {
+            // Six passages of jumps, much harder than the only one of alt.
+            var objects = new List<HitObject>();
+
+            for (int i = 0; i < 6; i++)
+                objects.AddRange(squareJumps(i * 18_000, 84));
+
+            objects.AddRange(bigCircle(6 * 18_000, 110, beat * 3 / 8));
+
+            var many = new SkillsetSegmentFinder();
+            var profile = many.Analyse(createBeatmap(objects));
+            var selected = many.SelectSegments(profile, 10);
+
+            Assert.That(many.FindSegments(profile, Skillset.Jumps, 10), Has.Count.EqualTo(6));
+            Assert.That(selected[Skillset.Alt].Count(s => !s.Mixed), Is.EqualTo(1));
+            Assert.That(selected[Skillset.Jumps].Count(s => !s.Mixed), Is.EqualTo(SkillsetCombinations.MAX_SECTIONS_PER_MAP - 1));
+            Assert.That(sectionsOf(selected.Values), Has.Count.EqualTo(SkillsetCombinations.MAX_SECTIONS_PER_MAP));
+        }
+
+        [Test]
+        public void TestASectionOfTwoSkillsetsCountsOnce()
+        {
+            // Six passages of wide streams: each is a section of streams and of spaced streams.
+            var objects = Enumerable.Range(0, 6).SelectMany(i => stream(i * 18_000, 168, 110)).ToList();
+            var selected = finder.SelectSegments(finder.Analyse(createBeatmap(objects)));
+
+            Assert.That(sectionsOf(selected.Values), Has.Count.EqualTo(SkillsetCombinations.MAX_SECTIONS_PER_MAP));
+
+            var streams = selected[Skillset.Streams].Where(s => !s.Mixed).ToList();
+            var spaced = selected[Skillset.SpacedStreams].Where(s => !s.Mixed).ToList();
+            Assert.That(streams.Count(s => spaced.Any(s.IsSameSection)), Is.GreaterThanOrEqualTo(3));
+            Assert.That(spaced.All(s => s.Skillset == Skillset.SpacedStreams));
+        }
+
+        [Test]
+        public void TestRarestFirstHasEverySkillset()
+        {
+            Assert.That(SkillsetCombinations.RAREST_FIRST, Is.EquivalentTo(Enum.GetValues<Skillset>()));
+        }
+
         [Test]
         public void TestRefiningRatesTheNotesOfEachSkillsetAndAppliesTheWeights()
         {
