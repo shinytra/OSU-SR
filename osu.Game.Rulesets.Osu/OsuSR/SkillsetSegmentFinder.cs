@@ -36,8 +36,8 @@ namespace osu.Game.Rulesets.Osu.OsuSR
     /// <remarks>
     /// Every note is first labelled with the patterns it belongs to (<see cref="PatternClassifier"/>).
     /// A segment then scores, for a skillset, the difficulty of its matching notes per second (from the lazer evaluator that fits the skillset),
-    /// times its purity: the share of its notes that match. Segments that aren't pure enough are skipped,
-    /// so a very hard mixed part doesn't win every skillset.
+    /// times how much of it is the skillset: the share of its notes that match, or of its difficulty when that is lower.
+    /// Segments that don't have enough of it are skipped, so a very hard mixed part doesn't win every skillset.
     /// Besides those, streams have long segments (the "long" option) and every skillset has mixed segments, for the combo mode
     /// (see <see cref="MapSegment.Long"/>, <see cref="MapSegment.Mixed"/>).
     /// </remarks>
@@ -477,7 +477,7 @@ namespace osu.Game.Rulesets.Osu.OsuSR
             var jumps = sums[Skillset.Jumps];
 
             // OSU SR: an alt part has few jumps (SkillsetCombinations.ALT_MAX_JUMP_SHARE): a part of alt among jumps is a jumps part, or a combo (mixed parts).
-            bool accepts(int first, int last) => own.Purity(first, last) >= minimumPurity
+            bool accepts(int first, int last) => own.Share(first, last) >= minimumPurity
                                                  && (skillset != Skillset.Alt || jumps.Purity(first, last) <= SkillsetCombinations.ALT_MAX_JUMP_SHARE);
 
             // (The property skillsets are what all of their part's notes make together: their edges aren't cut.)
@@ -498,7 +498,7 @@ namespace osu.Game.Rulesets.Osu.OsuSR
             var own = longSumsOf(profile);
             double minimumPurity = longMinimumPurity;
 
-            return search(profile, Skillset.Streams, own, LongSegmentLengths, maxSegments, (first, last) => own.Purity(first, last) >= minimumPurity, true, false, minimumPurity);
+            return search(profile, Skillset.Streams, own, LongSegmentLengths, maxSegments, (first, last) => own.Share(first, last) >= minimumPurity, true, false, minimumPurity);
         }
 
         /// <summary>
@@ -514,6 +514,11 @@ namespace osu.Game.Rulesets.Osu.OsuSR
             var sums = sumsOf(profile);
             var own = sums[skillset];
             double minimumPurity = minimumPurityFor(skillset);
+
+            // OSU SR: a combo's share is a regular part's share for these (tech, sliders, reading): the parts for combos are their regular ones.
+            if (minimumPurity <= SkillsetCombinations.COMBO_MIN_SHARE)
+                return Array.Empty<MapSegment>();
+
             var family = SkillsetCombinations.FamilyOf(skillset).ToHashSet();
             var partners = sums.Where(p => !family.Contains(p.Key)).Select(p => p.Value).ToArray();
 
@@ -523,7 +528,7 @@ namespace osu.Game.Rulesets.Osu.OsuSR
             bool mixed(int first, int last)
             {
                 double share = own.Purity(first, last);
-                bool regular = share >= minimumPurity && (skillset != Skillset.Alt || jumps.Purity(first, last) <= SkillsetCombinations.ALT_MAX_JUMP_SHARE);
+                bool regular = own.Share(first, last) >= minimumPurity && (skillset != Skillset.Alt || jumps.Purity(first, last) <= SkillsetCombinations.ALT_MAX_JUMP_SHARE);
                 return share >= SkillsetCombinations.COMBO_MIN_SHARE && !regular && partners.Any(p => p.Purity(first, last) >= SkillsetCombinations.COMBO_MIN_SHARE);
             }
 
@@ -604,7 +609,7 @@ namespace osu.Game.Rulesets.Osu.OsuSR
                     (first, last) = trimEdges(own, first, last, floor, lengths.Min() * MINIMUM_TRIMMED_SHARE);
 
                 if (SnapToBars && profile.Beatmap != null)
-                    (first, last) = snapToBars(profile, first, last, SkillsetCombinations.PROPERTY_SKILLSETS.Contains(skillset) ? (_, _) => true : accepts);
+                    (first, last) = snapToBars(profile, first, last, accepts);
 
                 return new MapSegment
                 {
@@ -656,6 +661,12 @@ namespace osu.Game.Rulesets.Osu.OsuSR
         /// </summary>
         public double ExtensionMaxPurityLoss { get; init; } = 0.1;
 
+        /// <summary>
+        /// How much of its margin over the skillset's minimum purity (see <see cref="DefaultMinimumPurity"/>) a part may lose to its pre-drop and post-drop.
+        /// A part that is barely pure enough gets almost none; one well over it gets <see cref="ExtensionMaxPurityLoss"/>.
+        /// </summary>
+        public double ExtensionMaxMarginLoss { get; init; } = 0.5;
+
         /// <summary>Share of the played notes (with pre-drop and post-drop) that a note skillset keeps, see <see cref="SkillsetCombinations.PLAYED_MIN_SHARE"/>.</summary>
         public double PlayedMinimumShare { get; init; } = SkillsetCombinations.PLAYED_MIN_SHARE;
 
@@ -681,12 +692,15 @@ namespace osu.Game.Rulesets.Osu.OsuSR
             // it must not get less pure than it is.
             // OSU SR: nor much less pure than it is (ExtensionMaxPurityLoss): 12 s of build-up took a part of bursts at 0.7 down to the 0.45 a bursts part needed.
             // And what is played stays mostly the skillset (SkillsetCombinations.PLAYED_MIN_SHARE), or doesn't get less pure for the sprinkled ones (finger control, sliders).
-            // The property skillsets (tech, low AR, reading) keep their minimum purity only: their notes are the other skillsets' notes.
+            // The property skillsets (tech, low AR, reading) may lose more than that, down to half of their margin: their notes are the other skillsets' notes.
             double current = own.Purity(first, last);
             double floor = Math.Min(segment.Long ? longMinimumPurity : minimumPurityFor(segment.Skillset), current);
             double minimumPurity = segment.Mixed ? SkillsetCombinations.COMBO_MIN_SHARE
-                : SkillsetCombinations.PROPERTY_SKILLSETS.Contains(segment.Skillset) ? floor
-                : Math.Max(floor, Math.Max(current - ExtensionMaxPurityLoss, Math.Min(PlayedMinimumShare, current)));
+                : Math.Max(current - (current - floor) * ExtensionMaxMarginLoss, SkillsetCombinations.PROPERTY_SKILLSETS.Contains(segment.Skillset) ? floor
+                    : Math.Max(current - ExtensionMaxPurityLoss, Math.Min(PlayedMinimumShare, current)));
+
+            // OSU SR: nor may what is added be so much harder than the part that the skillset is no longer what is hard in it.
+            double minimumWeighted = segment.Mixed ? 0 : Math.Min(floor, own.WeightedShare(first, last));
 
             // The skillsets that can't become a real part of the segment: extending must not add a skillset the player may not have picked.
             var foreign = SkillsetCombinations.LABEL_SKILLSETS.Where(l => !segment.Labels.Contains(l) && sums[l].Purity(first, last) < SignificantShare).ToList();
@@ -702,6 +716,7 @@ namespace osu.Game.Rulesets.Osu.OsuSR
 
             bool pureEnough(int from, int to)
                 => own.Purity(from, to) >= minimumPurity
+                   && own.WeightedShare(from, to) >= minimumWeighted
                    && sums[Skillset.Jumps].Purity(from, to) <= maximumJumps
                    && foreign.All(l => sums[l].Purity(from, to) < SignificantShare)
                    && kept.All(l => sums[l].Purity(from, to) >= SignificantShare);
@@ -1006,12 +1021,22 @@ namespace osu.Game.Rulesets.Osu.OsuSR
                 return total > 1e-9 ? Math.Clamp((matchingLoad[last + 1] - matchingLoad[first]) / total, 0, 1) : Purity(first, last);
             }
 
-            /// <summary>Difficulty of the matching notes per second, times purity.</summary>
+            /// <summary>
+            /// How much of a part is the skillset: the lower of its share of the notes (<see cref="Purity"/>) and of the difficulty (<see cref="WeightedShare"/>).
+            /// </summary>
+            /// <remarks>
+            /// OSU SR: the lower one rather than a mean: with a mean, a part with too few notes of the skillset gets in because they are hard, or one whose hard notes
+            /// are something else because it has many easy ones of the skillset. A part has to be mostly the skillset both ways, and Purity (what is shown,
+            /// and what the session asks of it) is never under the skillset's minimum.
+            /// </remarks>
+            public double Share(int first, int last) => Math.Min(Purity(first, last), WeightedShare(first, last));
+
+            /// <summary>Difficulty of the matching notes per second, times their share.</summary>
             public double Score(int first, int last, double length)
             {
                 // Divide by the full window length rather than the actual span, so that sparse windows don't get inflated scores.
                 double seconds = Math.Max(length, objects[last].StartTime - objects[first].StartTime) / 1000;
-                return (difficulty[last + 1] - difficulty[first]) / seconds * Purity(first, last);
+                return (difficulty[last + 1] - difficulty[first]) / seconds * Share(first, last);
             }
         }
 

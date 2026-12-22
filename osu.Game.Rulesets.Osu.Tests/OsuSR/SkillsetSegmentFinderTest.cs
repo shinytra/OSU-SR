@@ -1060,7 +1060,7 @@ namespace osu.Game.Rulesets.Osu.Tests.OsuSR
             };
 
             // (Purity is not what this checks: let any build-up and follow-up through.)
-            var extended = new SkillsetSegmentFinder { MinimumPurity = 0, ExtensionMaxPurityLoss = 1, PlayedMinimumShare = 0, SignificantShare = 2 }.ExtendSegment(beatmap, hard, 12_000, 5_000);
+            var extended = new SkillsetSegmentFinder { MinimumPurity = 0, ExtensionMaxPurityLoss = 1, ExtensionMaxMarginLoss = 1, PlayedMinimumShare = 0, SignificantShare = 2 }.ExtendSegment(beatmap, hard, 12_000, 5_000);
 
             // The build-up right before the hard part is included, the notes before the break are not.
             Assert.That(extended.FirstObjectTime, Is.EqualTo(20_000).Within(1));
@@ -1096,7 +1096,7 @@ namespace osu.Game.Rulesets.Osu.Tests.OsuSR
             };
 
             var strict = new SkillsetSegmentFinder { MinimumPurity = 0.8, SignificantShare = 2 }.ExtendSegment(beatmap, hard, 12_000, 5_000);
-            var loose = new SkillsetSegmentFinder { MinimumPurity = 0, ExtensionMaxPurityLoss = 1, PlayedMinimumShare = 0, SignificantShare = 2 }.ExtendSegment(beatmap, hard, 12_000, 5_000);
+            var loose = new SkillsetSegmentFinder { MinimumPurity = 0, ExtensionMaxPurityLoss = 1, ExtensionMaxMarginLoss = 1, PlayedMinimumShare = 0, SignificantShare = 2 }.ExtendSegment(beatmap, hard, 12_000, 5_000);
 
             Assert.That(strict.Purity, Is.GreaterThanOrEqualTo(0.8));
             Assert.That(strict.ObjectCount, Is.LessThan(loose.ObjectCount));
@@ -1127,13 +1127,72 @@ namespace osu.Game.Rulesets.Osu.Tests.OsuSR
 
             Assert.That(extended.ObjectCount, Is.GreaterThan(40));
             // Whatever the skillset's minimum purity and the loss allowed, what is played stays mostly the skillset.
-            var majority = new SkillsetSegmentFinder { MinimumPurity = 0, ExtensionMaxPurityLoss = 1 }.ExtendSegment(beatmap, hard, 12_000, 5_000);
+            var majority = new SkillsetSegmentFinder { MinimumPurity = 0, ExtensionMaxPurityLoss = 1, ExtensionMaxMarginLoss = 1 }.ExtendSegment(beatmap, hard, 12_000, 5_000);
             Assert.That(majority.ObjectCount, Is.GreaterThan(extended.ObjectCount));
             Assert.That(majority.Purity, Is.GreaterThanOrEqualTo(SkillsetCombinations.PLAYED_MIN_SHARE));
 
             // (It used to go down to the minimum purity of streams: 0.65.)
             Assert.That(finder.ExtensionMaxPurityLoss, Is.EqualTo(0.1));
             Assert.That(extended.Purity, Is.GreaterThanOrEqualTo(0.9));
+        }
+
+        [Test]
+        public void TestEasyNotesOfASkillsetDoNotMakeAPartOfIt()
+        {
+            // 22 small jumps, then 10 stream notes: more than two notes out of three are jumps.
+            IWorkingBeatmap withStreams(float spacing)
+            {
+                var objects = new List<HitObject>();
+
+                for (int i = 0; i < 12; i++)
+                {
+                    double start = i * 14 * beat;
+                    objects.AddRange(Enumerable.Range(0, 22).Select(k => circle(start + k * beat / 2, new Vector2(100 + k % 2 * 80, 100 + k * 3))));
+                    objects.AddRange(stream(start + 11 * beat, 10, spacing));
+                }
+
+                return createBeatmap(objects);
+            }
+
+            // The streams are easy: jumps parts.
+            var easy = finder.Analyse(withStreams(10));
+            var parts = finder.FindSegments(easy, Skillset.Jumps);
+            Assert.That(parts, Is.Not.Empty);
+
+            foreach (var part in parts)
+                Assert.That(Math.Min(part.Purity, SkillsetSegmentFinder.WeightedShareOf(easy, part)), Is.GreaterThanOrEqualTo(SkillsetSegmentFinder.DefaultMinimumPurity(Skillset.Jumps)));
+
+            // They are widely spaced and much harder than the jumps: as many jumps, but they are not what is hard.
+            var hard = finder.Analyse(withStreams(130));
+            Assert.That((double)hard.Notes.Count(n => n.Pattern.HasFlag(NotePattern.Jump)) / hard.Notes.Count, Is.GreaterThan(SkillsetSegmentFinder.DefaultMinimumPurity(Skillset.Jumps)));
+            Assert.That(finder.FindSegments(hard, Skillset.Jumps), Is.Empty);
+        }
+
+        [TestCase("801165")]
+        [TestCase("1124896")]
+        [TestCase("2593923")]
+        [TestCase("1341554")]
+        public void TestWhatIsPlayedKeepsTheMinimumPurity(string name)
+        {
+            // As found (edges on bar lines), and with a build-up and a follow-up.
+            var beatmap = GetBeatmap(name);
+            var profile = finder.Analyse(beatmap);
+
+            foreach (var skillset in Enum.GetValues<Skillset>())
+            {
+                double floor = SkillsetSegmentFinder.DefaultMinimumPurity(skillset);
+
+                foreach (var segment in finder.FindSegments(profile, skillset))
+                {
+                    Assert.That(segment.Purity, Is.GreaterThanOrEqualTo(floor), segment.ToString());
+                    Assert.That(SkillsetSegmentFinder.WeightedShareOf(profile, segment), Is.GreaterThanOrEqualTo(floor), segment.ToString());
+
+                    // A part loses at most half of its margin to them.
+                    var extended = finder.ExtendSegment(beatmap, segment, 8_000, 3_000);
+                    Assert.That(extended.Purity, Is.GreaterThanOrEqualTo((segment.Purity + floor) / 2 - 1e-9), $"{segment} -> {extended}");
+                    Assert.That(SkillsetSegmentFinder.WeightedShareOf(profile, extended), Is.GreaterThanOrEqualTo(floor), $"{segment} -> {extended}");
+                }
+            }
         }
 
         [Test]
