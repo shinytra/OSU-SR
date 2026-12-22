@@ -117,7 +117,7 @@ namespace osu.Game.Rulesets.Osu.Tests.OsuSR
             File.WriteAllText(Path.Combine(reportDir, "corpus-report.json"), toJson(reports, skipped));
             File.WriteAllText(Path.Combine(reportDir, "corpus-report.md"), toMarkdown(reports, skipped));
 
-            TestContext.Out.WriteLine($"{reports.Count} maps analysed, {skipped} skipped, report in {reportDir}");
+            TestContext.Out.WriteLine($"{reports.Count} maps analysed, {skipped} skipped, {finder.TimeSpent.Analysing:0.0} s analysing, {finder.TimeSpent.Rating:0.0} s rating, report in {reportDir}");
             Assert.That(reports, Is.Not.Empty);
         }
 
@@ -172,6 +172,8 @@ namespace osu.Game.Rulesets.Osu.Tests.OsuSR
                 coverage[pattern.ToString()] = profile.Notes.Count == 0 ? 0 : (double)profile.Notes.Count(n => n.Pattern.HasFlag(pattern)) / profile.Notes.Count;
 
             var segments = new List<segmentReport>();
+            // Numbers the physical sections of the map: the same one is often found for several skillsets.
+            var sections = new List<MapSegment>();
 
             foreach (var skillset in all_skillsets)
             {
@@ -182,8 +184,23 @@ namespace osu.Game.Rulesets.Osu.Tests.OsuSR
                 {
                     double own = s.Shares.TryGetValue(s.Skillset, out double share) ? share : s.Purity;
 
+                    int section = sections.FindIndex(x => x.IsSameSection(s));
+
+                    if (section < 0)
+                    {
+                        section = sections.Count;
+                        sections.Add(s);
+                    }
+
+                    // Which skillset a session with everything ticked would play it for: not always the one it was found for.
+                    var playedFor = SkillsetCombinations.PlayableAs(s, all_skillsets);
+
                     segments.Add(new segmentReport
                     {
+                        Section = section,
+                        PlayedFor = playedFor?.ToString(),
+                        PlayedShare = playedFor is Skillset p ? round(SkillsetCombinations.PlayedAs(s, p).Purity) : null,
+                        MapRatio = stars > 0 && s.StarRating is double rated ? round(rated / stars) : null,
                         Skillset = s.Skillset.ToString(),
                         Start = Math.Round(s.StartTime),
                         End = Math.Round(s.EndTime),
@@ -218,6 +235,10 @@ namespace osu.Game.Rulesets.Osu.Tests.OsuSR
         private static string toJson(List<mapReport> reports, int skipped)
             => JsonSerializer.Serialize(new { Skipped = skipped, Maps = reports }, json_options);
 
+        /// <summary>One entry per physical section of each map.</summary>
+        private static List<(mapReport Map, segmentReport Segment)> uniqueSections(IEnumerable<(mapReport Map, segmentReport Segment)> sections)
+            => sections.GroupBy(s => (s.Map, s.Segment.Section)).Select(g => g.First()).ToList();
+
         private static double percentile(List<double> sorted, double p)
         {
             if (sorted.Count == 0)
@@ -243,17 +264,33 @@ namespace osu.Game.Rulesets.Osu.Tests.OsuSR
             sb.AppendLine($"Median map star rating: {f(medianMapStars, "0.00")}");
             sb.AppendLine();
 
+            var unique = uniqueSections(reports.SelectMany(m => m.Segments.Select(s => (m, s))));
+            int listed = reports.Sum(m => m.Segments.Count);
+            sb.AppendLine($"Sections: {listed} listed, {unique.Count} unique (same first and last object: found for several skillsets)");
+            sb.AppendLine();
+
+            var ratios = unique.Where(s => s.Segment.MapRatio != null).Select(s => s.Segment.MapRatio!.Value).OrderBy(v => v).ToList();
+            var hardest = unique.Where(s => s.Segment.MapRatio != null).GroupBy(s => s.Map).Select(g => g.Max(s => s.Segment.MapRatio!.Value)).OrderBy(v => v).ToList();
+            sb.AppendLine($"Section ★ / map ★ (unique sections): p10 {f(percentile(ratios, 0.1))}, median {f(percentile(ratios, 0.5))}, p90 {f(percentile(ratios, 0.9))}, max {f(percentile(ratios, 1))}");
+            sb.AppendLine($"Hardest section of each map ★ / map ★: p10 {f(percentile(hardest, 0.1))}, median {f(percentile(hardest, 0.5))}, p90 {f(percentile(hardest, 0.9))}");
+            sb.AppendLine();
+
             sb.AppendLine("## Per skillset");
             sb.AppendLine();
-            sb.AppendLine("| Skillset | Maps | Sections | Purity p10 | Purity median | Purity p90 | Pure only | Median length (s) | Median section ★ | Median map ★ |");
-            sb.AppendLine("|---|---|---|---|---|---|---|---|---|---|");
+            sb.AppendLine("Unique sections: different sections found for the skillset. Only here: those that no other skillset has. The other columns are about the unique ones.");
+            sb.AppendLine();
+            sb.AppendLine("| Skillset | Maps | Sections | Unique sections | Only here | Purity p10 | Purity median | Purity p90 | Pure only | Median length (s) | Median section ★ | Median map ★ | Median section / map ★ |");
+            sb.AppendLine("|---|---|---|---|---|---|---|---|---|---|---|---|---|");
 
             var perSkillset = new List<(Skillset Skillset, List<(mapReport Map, segmentReport Segment)> Sections)>();
 
             foreach (var skillset in all_skillsets)
             {
                 string name = skillset.ToString();
-                var sections = reports.SelectMany(m => m.Segments.Where(s => s.Skillset == name).Select(s => (Map: m, Segment: s))).ToList();
+                var all = reports.SelectMany(m => m.Segments.Where(s => s.Skillset == name).Select(s => (Map: m, Segment: s))).ToList();
+                var sections = uniqueSections(all);
+                int onlyHere = sections.Count(s => s.Map.Segments.All(o => o.Section != s.Segment.Section || o.Skillset == name));
+                var mapRatios = sections.Where(s => s.Segment.MapRatio != null).Select(s => s.Segment.MapRatio!.Value).OrderBy(v => v).ToList();
                 perSkillset.Add((skillset, sections));
 
                 var purity = sections.Select(s => s.Segment.Purity).OrderBy(v => v).ToList();
@@ -262,8 +299,8 @@ namespace osu.Game.Rulesets.Osu.Tests.OsuSR
                 var mapStars = sections.Select(s => s.Map).Distinct().Select(m => m.StarRating).OrderBy(v => v).ToList();
                 int pureOnly = sections.Count(s => s.Segment.Labels.Count == 1 && s.Segment.Labels[0] == name);
 
-                sb.AppendLine($"| {name} | {sections.Select(s => s.Map).Distinct().Count()} | {sections.Count} | {f(percentile(purity, 0.1))} | {f(percentile(purity, 0.5))} | {f(percentile(purity, 0.9))} | "
-                              + $"{(sections.Count == 0 ? "-" : f((double)pureOnly / sections.Count, "P0"))} | {f(percentile(lengths, 0.5), "0.0")} | {f(percentile(secStars, 0.5), "0.00")} | {f(percentile(mapStars, 0.5), "0.00")} |");
+                sb.AppendLine($"| {name} | {sections.Select(s => s.Map).Distinct().Count()} | {all.Count} | {sections.Count} | {onlyHere} | {f(percentile(purity, 0.1))} | {f(percentile(purity, 0.5))} | {f(percentile(purity, 0.9))} | "
+                              + $"{(sections.Count == 0 ? "-" : f((double)pureOnly / sections.Count, "P0"))} | {f(percentile(lengths, 0.5), "0.0")} | {f(percentile(secStars, 0.5), "0.00")} | {f(percentile(mapStars, 0.5), "0.00")} | {f(percentile(mapRatios, 0.5))} |");
             }
 
             sb.AppendLine();
@@ -310,7 +347,7 @@ namespace osu.Game.Rulesets.Osu.Tests.OsuSR
             foreach (var (map, s) in worst)
             {
                 sb.AppendLine($"- {map.Map}: {s.Skillset} {s.Start / 1000:0.0}-{s.End / 1000:0.0}s, {s.ObjectCount} objects, purity {f(s.Purity)} (required {f(s.RequiredPurity)}), own share {f(s.OwnShare)}, "
-                              + $"labels [{string.Join(',', s.Labels)}], {(s.StarRating is double sr ? f(sr, "0.00") + "★" : "no ★")}");
+                              + $"labels [{string.Join(',', s.Labels)}], played for {(s.PlayedFor == null ? "-" : $"{s.PlayedFor} ({f(s.PlayedShare ?? double.NaN)})")}, {(s.StarRating is double sr ? f(sr, "0.00") + "★" : "no ★")}");
             }
         }
 
@@ -327,7 +364,18 @@ namespace osu.Game.Rulesets.Osu.Tests.OsuSR
 
         private class segmentReport
         {
+            /// <summary>The skillset it was found for: Purity and OwnShare are this one's.</summary>
             public string Skillset { get; set; } = string.Empty;
+
+            /// <summary>Which physical section of the map it is (the same number for the same first and last object).</summary>
+            public int Section { get; set; }
+
+            public string? PlayedFor { get; set; }
+
+            /// <summary>Share of the notes of <see cref="PlayedFor"/>.</summary>
+            public double? PlayedShare { get; set; }
+
+            public double? MapRatio { get; set; }
             public double Start { get; set; }
             public double End { get; set; }
             public int ObjectCount { get; set; }

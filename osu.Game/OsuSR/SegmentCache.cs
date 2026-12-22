@@ -27,8 +27,9 @@ namespace osu.Game.OsuSR
         /// alt without jumps (snaps and 3+ radii moves at alt speed are jumps and break alt runs, alt parts have at most a fifth of jumps);
         /// higher minimum purities, edges cut around the skillset's notes, purity of the played part.
         /// 11: the purity adjustments are gone from the key (no more "wrongly classified" reports).
+        /// 12: star ratings on the scale of whole maps (a part is rated as if it went on, with warm strains); the purity of a long part is its share of streams.
         /// </remarks>
-        public const int VERSION = 11;
+        public const int VERSION = 12;
 
         private const string directory = "osu-sr";
         private const string cache_file = "segment-cache.json";

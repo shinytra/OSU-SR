@@ -133,6 +133,145 @@ namespace osu.Game.Rulesets.Osu.Tests.OsuSR
             }
         }
 
+        /// <summary>Easy 1/1 notes, a hard stream, easy notes again.</summary>
+        private static List<HitObject> easyMapWithAStream(int streamNotes)
+        {
+            var objects = squareJumps(0, 60, beat).ToList();
+            objects.AddRange(stream(60 * beat, streamNotes, 60));
+            objects.AddRange(squareJumps(60 * beat + streamNotes * beat / 4, 60, beat));
+            return objects;
+        }
+
+        private static double mapStarsOf(IWorkingBeatmap beatmap, params Mod[] mods) => new OsuDifficultyCalculator(new OsuRuleset().RulesetInfo, beatmap).Calculate(mods).StarRating;
+
+        [Test]
+        public void TestHardestPartIsRatedLikeItsMap([Values(130, 180, 240)] int streamNotes, [Values] bool doubleTime)
+        {
+            var mods = doubleTime ? new Mod[] { new OsuModDoubleTime() } : Array.Empty<Mod>();
+            var beatmap = createBeatmap(easyMapWithAStream(streamNotes));
+            var withMods = new SkillsetSegmentFinder { Mods = mods };
+            double mapStars = mapStarsOf(beatmap, mods);
+            // (With double time, the 1/4 at 270 BPM is a stream all the same.)
+            var streams = withMods.FindRefinedSegments(beatmap, new[] { Skillset.Streams }, 1)[Skillset.Streams].Where(p => !p.Mixed).ToList();
+
+            Assert.That(streams, Is.Not.Empty);
+
+            foreach (var segment in streams)
+            {
+                TestContext.Out.WriteLine($"{segment} (map {mapStars:N2}★)");
+                Assert.That(segment.StarRating / mapStars, Is.InRange(0.9, 1.05));
+            }
+        }
+
+        [Test]
+        public void TestLengthOfAPartBarelyChangesItsStars()
+        {
+            // The same stream for 50 s: 8, 10, 20 and 30 s of it are as hard as the map.
+            var beatmap = createBeatmap(stream(0, 600, 60));
+            double mapStars = mapStarsOf(beatmap);
+
+            foreach (double length in new[] { 8_000.0, 10_000, 20_000, 30_000 })
+            {
+                double stars = finder.CalculateStarRating(beatmap, segmentOf(8_000, 10_000, 10_000 + length));
+                Assert.That(stars / mapStars, Is.EqualTo(1).Within(0.03), $"{length} ms");
+            }
+        }
+
+        [Test]
+        public void TestAFewNotesAreNotRatedAsALongStream()
+        {
+            var beatmap = createBeatmap(stream(0, 600, 60));
+            double twoSeconds = finder.CalculateStarRating(beatmap, segmentOf(8_000, 10_000, 12_000));
+            double tenSeconds = finder.CalculateStarRating(beatmap, segmentOf(8_000, 10_000, 20_000));
+
+            Assert.That(twoSeconds, Is.GreaterThan(0).And.LessThan(tenSeconds * 0.97));
+        }
+
+        [Test]
+        public void TestStarsDoNotDependOnWhatIsBeforeThePart()
+        {
+            // The same easy jumps after a hard stream, and after easy jumps, in maps as hard as each other.
+            double start = 60 * beat;
+            var afterStream = stream(0, 240, 60).Concat(squareJumps(start, 30, beat)).ToList();
+            var afterJumps = squareJumps(0, 90, beat).Concat(stream(100 * beat, 240, 60)).ToList();
+            var part = segmentOf(start - 1_000, start, start + 29 * beat);
+
+            double first = finder.CalculateStarRating(createBeatmap(afterStream), part);
+            double second = finder.CalculateStarRating(createBeatmap(afterJumps), part);
+
+            Assert.That(first, Is.EqualTo(second).Within(second * 0.05));
+            Assert.That(first, Is.LessThan(mapStarsOf(createBeatmap(afterStream)) * 0.7));
+        }
+
+        [Test]
+        public void TestStarsFollowDifficulty()
+        {
+            // Three streams of a map, each spaced wider than the one before.
+            var objects = new List<HitObject>();
+            var spacings = new[] { 20f, 50f, 80f };
+
+            for (int i = 0; i < 3; i++)
+                objects.AddRange(stream(i * 60 * beat, 160, spacings[i]));
+
+            var beatmap = createBeatmap(objects);
+            var stars = Enumerable.Range(0, 3).Select(i => finder.CalculateStarRating(beatmap, segmentOf(0, i * 60 * beat + beat, i * 60 * beat + 40 * beat))).ToList();
+
+            Assert.That(stars, Is.Ordered.Ascending);
+            Assert.That(stars[0], Is.LessThan(stars[2] * 0.9));
+        }
+
+        [Test]
+        public void TestStarsAboveTheMapAreSqueezedInOrder()
+        {
+            Assert.That(SkillsetSegmentFinder.BoundToMap(4, 5), Is.EqualTo(4));
+            Assert.That(SkillsetSegmentFinder.BoundToMap(5, 5), Is.EqualTo(5));
+
+            var bounded = new[] { 5, 5.1, 5.3, 5.6, 6 }.Select(s => SkillsetSegmentFinder.BoundToMap(s, 5)).ToList();
+            Assert.That(bounded, Is.Ordered.Ascending);
+            Assert.That(bounded.Distinct().Count(), Is.EqualTo(bounded.Count));
+            Assert.That(bounded.Last(), Is.LessThan(5 * (1 + SkillsetSegmentFinder.MAXIMUM_ABOVE_MAP)));
+        }
+
+        [Test]
+        public void TestLabelStarsAreOnTheScaleOfThePart()
+        {
+            // The stream is all there is in its part: its label is rated like the part. The rating of one skillset never goes far above the whole part's.
+            foreach (var beatmap in new[] { createBeatmap(easyMapWithAStream(180)), GetBeatmap("801165") })
+            {
+                foreach (var segment in finder.FindRefinedSegments(beatmap, Enum.GetValues<Skillset>(), 3).Values.SelectMany(l => l).Where(p => p.LabelStars != null))
+                {
+                    foreach (var (skillset, stars) in segment.LabelStars!)
+                    {
+                        double raw = stars / finder.Weights[skillset];
+                        Assert.That(raw, Is.LessThanOrEqualTo(segment.StarRating!.Value * 1.1), $"{segment} {skillset}");
+
+                        if (segment.Shares[skillset] >= 0.999)
+                            Assert.That(raw, Is.EqualTo(segment.StarRating).Within(1e-9));
+                    }
+                }
+            }
+        }
+
+        [Test]
+        public void TestSameSectionForSeveralSkillsets()
+        {
+            // A wide stream is a streams section and a spaced streams one: the same section, rated the same, each with the purity of its own skillset.
+            var found = finder.FindRefinedSegments(createBeatmap(stream(0, 300, 110)), new[] { Skillset.Streams, Skillset.SpacedStreams }, 3);
+            var streams = found[Skillset.Streams];
+            var same = found[Skillset.SpacedStreams].Where(p => streams.Any(p.IsSameSection)).ToList();
+
+            Assert.That(same, Is.Not.Empty);
+
+            foreach (var spaced in same)
+                Assert.That(streams.First(spaced.IsSameSection).StarRating, Is.EqualTo(spaced.StarRating));
+
+            // Long ones too (their purity was the share of their 33+ note streams).
+            Assert.That(streams.Any(p => p.Long));
+
+            foreach (var segment in found.Values.SelectMany(l => l))
+                Assert.That(segment.Purity, Is.EqualTo(segment.Shares[segment.Skillset]).Within(1e-3), segment.ToString());
+        }
+
         [Test]
         public void TestStreamIsLabelledAsStream()
         {

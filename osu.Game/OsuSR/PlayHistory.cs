@@ -27,7 +27,7 @@ namespace osu.Game.OsuSR
         /// <summary>How many sections are remembered, for not playing the same one twice.</summary>
         private const int section_memory = 500;
 
-        private readonly List<(Guid Map, double FirstObjectTime, double EndTime)> played = new List<(Guid, double, double)>();
+        private readonly List<(Guid Map, MapSegment Segment)> played = new List<(Guid, MapSegment)>();
 
         /// <summary>How many of the last played maps to avoid when <paramref name="poolMaps"/> maps have a part that fits.</summary>
         public static int MemoryFor(int poolMaps) => Math.Clamp(poolMaps / POOL_SHARE, MINIMUM_MEMORY, MAXIMUM_MEMORY);
@@ -36,7 +36,7 @@ namespace osu.Game.OsuSR
 
         public void Add(Guid map, MapSegment segment)
         {
-            played.Add((map, segment.FirstObjectTime, segment.EndTime));
+            played.Add((map, segment));
 
             if (played.Count > section_memory)
                 played.RemoveAt(0);
@@ -60,7 +60,7 @@ namespace osu.Game.OsuSR
 
         /// <summary>Whether this very section (same map, same window) was played already.</summary>
         public bool WasPlayed(Guid map, MapSegment segment)
-            => played.Any(p => p.Map == map && Math.Abs(p.FirstObjectTime - segment.FirstObjectTime) < 1 && Math.Abs(p.EndTime - segment.EndTime) < 1);
+            => played.Any(p => p.Map == map && p.Segment.IsSameSection(segment));
 
         /// <summary>A copy, for a search running on another thread while this one goes on.</summary>
         public PlayHistory Snapshot()

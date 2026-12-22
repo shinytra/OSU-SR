@@ -30,7 +30,7 @@ namespace osu.Game.OsuSR
                                                                               CancellationToken cancellationToken = default);
 
         /// <summary>
-        /// Calculates the star rating of one segment alone, as if the rest of the map didn't exist.
+        /// Calculates the star rating of one segment, on the scale of whole maps (see <see cref="MapSegment.StarRating"/>). Analyses the whole map.
         /// </summary>
         double CalculateStarRating(IWorkingBeatmap beatmap, MapSegment segment, CancellationToken cancellationToken = default);
 

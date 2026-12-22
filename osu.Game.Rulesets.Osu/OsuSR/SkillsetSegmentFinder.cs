@@ -25,6 +25,7 @@ using osu.Game.Rulesets.Osu.Difficulty.Evaluators.Speed;
 using osu.Game.Rulesets.Osu.Difficulty.Skills;
 using osu.Game.Rulesets.Osu.Mods;
 using osu.Game.Rulesets.Osu.Objects;
+using osu.Game.Utils;
 
 namespace osu.Game.Rulesets.Osu.OsuSR
 {
@@ -138,8 +139,96 @@ namespace osu.Game.Rulesets.Osu.OsuSR
 
         public double CalculateStarRating(IWorkingBeatmap beatmap, MapSegment segment, CancellationToken cancellationToken = default)
         {
-            var calculator = new OsuDifficultyCalculator(new OsuRuleset().RulesetInfo, beatmap);
-            return calculator.Calculate(AnalysisMods.Append(CreateSegmentMod(segment)), cancellationToken).StarRating;
+            // OSU SR: the same rating as the index's (see SectionRater), which needs the whole map analysed.
+            var profile = Analyse(beatmap, null, cancellationToken);
+            return new SectionRater(this, profile, beatmap, segment, cancellationToken).Whole;
+        }
+
+        /// <summary>
+        /// How long (ms, as played) the notes of a part are taken to go on for when it is rated: a short ranked map.
+        /// Never longer than the map itself, so a map that is the same all along has parts as hard as itself.
+        /// </summary>
+        public const double SUSTAINED_LENGTH = 90_000;
+
+        /// <summary>Parts shorter than this (ms, as played; about the shortest the finder makes) are rated as if they were that long: a few notes don't become a stream by repeating them.</summary>
+        public const double MINIMUM_RATED_LENGTH = 8_000;
+
+        /// <summary>How long (ms, as played) before a part its history goes: what lazer's rhythm evaluator looks at.</summary>
+        private const double rating_history = 5_000;
+
+        /// <summary>The most a part may be rated above its map (0.05: 5 %).</summary>
+        public const double MAXIMUM_ABOVE_MAP = 0.05;
+
+        /// <summary>
+        /// A part can't be much harder than its map, but a short spike gone on for a while would be: above the map's stars, the excess is squeezed under
+        /// <see cref="MAXIMUM_ABOVE_MAP"/>. Smooth and always increasing, so a harder part keeps higher stars.
+        /// </summary>
+        internal static double BoundToMap(double stars, double mapStars)
+        {
+            if (mapStars <= 0 || stars <= mapStars)
+                return stars;
+
+            double excess = stars / mapStars - 1;
+            return mapStars * (1 + MAXIMUM_ABOVE_MAP * (1 - Math.Exp(-excess / MAXIMUM_ABOVE_MAP)));
+        }
+
+        /// <summary>Rates one part of a map, whole or some of its notes only, on the scale of whole maps (see <see cref="SectionDifficultyCalculator"/>).</summary>
+        private class SectionRater
+        {
+            private readonly SkillsetSegmentFinder finder;
+            private readonly IWorkingBeatmap working;
+            private readonly MapSegment segment;
+            private readonly CancellationToken cancellationToken;
+            private double? alone;
+
+            /// <summary>The star rating of the part, with every note.</summary>
+            public double Whole { get; }
+
+            public SectionRater(SkillsetSegmentFinder finder, SkillsetProfile profile, IWorkingBeatmap beatmap, MapSegment segment, CancellationToken cancellationToken)
+            {
+                this.finder = finder;
+                this.segment = segment;
+                this.cancellationToken = cancellationToken;
+
+                // OSU SR: every rating would convert the whole map again (slider paths, stacking, mods) just to throw almost all of it away,
+                // which is most of the time indexing takes. The map is converted once, by the analysis: the ratings cut their part out of that.
+                working = profile.Beatmap == null ? beatmap : new ConvertedWorkingBeatmap(beatmap, profile.Beatmap, finder.AnalysisMods);
+
+                double rate = ModUtils.CalculateRateWithMods(finder.AnalysisMods);
+                double historyStart = Math.Max(0, segment.FirstObjectTime - rating_history * rate);
+
+                double length = Math.Max(MINIMUM_RATED_LENGTH, (segment.EndTime - segment.FirstObjectTime) / rate);
+                double sustain = Math.Min(SUSTAINED_LENGTH, profile.PlayedLength / rate) / length;
+
+                var calculator = new SectionDifficultyCalculator(working, segment.FirstObjectTime, sustain);
+                var cut = new OsuModSegment { FirstObjectTime = { Value = historyStart }, EndTime = { Value = segment.EndTime } };
+                Whole = BoundToMap(calculator.Calculate(finder.AnalysisMods.Append(cut), cancellationToken).StarRating, profile.StarRating);
+            }
+
+            /// <summary>
+            /// The star rating of the notes of the part at these times alone, on the scale of <see cref="Whole"/>: how they compare with the whole part,
+            /// both rated as a map of their own. (Not as if they went on: a few notes of a skillset would count as much as a part full of them,
+            /// and most skillsets of a part would come out equal.)
+            /// </summary>
+            public double Only(HashSet<double> times)
+            {
+                double all = alone ??= rateAlone(null);
+                return all > 0 ? rateAlone(times) * Whole / all : 0;
+            }
+
+            private double rateAlone(HashSet<double>? only)
+            {
+                var calculator = new OsuDifficultyCalculator(new OsuRuleset().RulesetInfo, working);
+                var cut = finder.AnalysisMods.Append(finder.CreateSegmentMod(segment));
+
+                if (only == null)
+                    return calculator.Calculate(cut, cancellationToken).StarRating;
+
+                var keep = KeepObjectsMod.Create(only, out var registration);
+
+                using (registration)
+                    return calculator.Calculate(cut.Append(keep), cancellationToken).StarRating;
+            }
         }
 
         public SkillsetWeights Weights { get; set; } = new SkillsetWeights();
@@ -196,9 +285,7 @@ namespace osu.Game.Rulesets.Osu.OsuSR
             var objects = profile.Objects;
             var sums = sumsOf(profile);
 
-            // OSU SR: every rating below would convert the whole map again (slider paths, stacking, mods) just to throw almost all of it away,
-            // which is most of the time indexing takes. The map is converted once, by the analysis: the ratings cut their part out of that.
-            var calculator = new OsuDifficultyCalculator(new OsuRuleset().RulesetInfo, profile.Beatmap == null ? beatmap : new ConvertedWorkingBeatmap(beatmap, profile.Beatmap, AnalysisMods));
+            // The same section is often found for several skillsets (MapSegment.IsSameSection): it is rated once.
             var done = new Dictionary<(double, double), MapSegment>();
 
             var result = segments.Select(segment =>
@@ -217,19 +304,10 @@ namespace osu.Game.Rulesets.Osu.OsuSR
                 int first = findFirst(objects, h => h.StartTime >= segment.FirstObjectTime - 0.5);
                 int last = findLast(objects, h => h.GetEndTime() <= segment.EndTime + 0.5);
 
-                double stars(HashSet<double>? only)
-                {
-                    if (only == null)
-                        return calculator.Calculate(AnalysisMods.Append(CreateSegmentMod(segment)), cancellationToken).StarRating;
-
-                    var keep = KeepObjectsMod.Create(only, out var registration);
-
-                    using (registration)
-                        return calculator.Calculate(AnalysisMods.Append(CreateSegmentMod(segment)).Append(keep), cancellationToken).StarRating;
-                }
+                var rater = new SectionRater(this, profile, beatmap, segment, cancellationToken);
 
                 if (first < 0 || last < first)
-                    return segment with { StarRating = stars(null) };
+                    return segment with { StarRating = rater.Whole };
 
                 var candidates = SkillsetCombinations.LABEL_SKILLSETS.Where(l => sums[l].Purity(first, last) >= SignificantShare).ToList();
 
@@ -261,7 +339,7 @@ namespace osu.Game.Rulesets.Osu.OsuSR
                 // One real skillset (or none): the part as it is.
                 if (rated.Count <= 1)
                 {
-                    double whole = stars(null);
+                    double whole = rater.Whole;
                     return segment with
                     {
                         Labels = candidates,
@@ -272,8 +350,7 @@ namespace osu.Game.Rulesets.Osu.OsuSR
 
                 // Several: how hard is each one alone, compared with the others (weighted, since lazer undervalues some skills)?
                 // A skillset that has (almost) all of the notes is the part as it is.
-                double? wholeStars = null;
-                var rawStars = rated.ToDictionary(l => l, l => sums[l].Purity(first, last) >= 0.999 ? wholeStars ??= stars(null) : stars(timesOf(new[] { l })));
+                var rawStars = rated.ToDictionary(l => l, l => sums[l].Purity(first, last) >= 0.999 ? rater.Whole : rater.Only(timesOf(new[] { l })));
                 var weighted = Weights.Adjust(rawStars);
                 var retained = candidates.Count == 0 ? candidates : candidates.Where(l => weighted[l] >= candidates.Max(c => weighted[c]) * LABEL_STAR_RATIO).ToList();
 
@@ -283,7 +360,7 @@ namespace osu.Game.Rulesets.Osu.OsuSR
                 {
                     Labels = retained,
                     LabelStars = weighted,
-                    StarRating = wholeStars ?? stars(null),
+                    StarRating = rater.Whole,
                 };
             }
         }
@@ -370,8 +447,8 @@ namespace osu.Game.Rulesets.Osu.OsuSR
         {
             long start = Stopwatch.GetTimestamp();
             var calculator = new ProfilingDifficultyCalculator(beatmap);
-            calculator.Calculate(mods ?? AnalysisMods, cancellationToken);
-            var profile = calculator.CreateProfile();
+            double stars = calculator.Calculate(mods ?? AnalysisMods, cancellationToken).StarRating;
+            var profile = calculator.CreateProfile() with { StarRating = stars };
             Interlocked.Add(ref AnalyseTicks, Stopwatch.GetTimestamp() - start);
             return profile;
         }
@@ -405,7 +482,7 @@ namespace osu.Game.Rulesets.Osu.OsuSR
             // (The property skillsets are what all of their part's notes make together: their edges aren't cut.)
             double? trimFloor = SkillsetCombinations.PROPERTY_SKILLSETS.Contains(skillset) ? null : minimumPurity;
 
-            return search(profile, skillset, own, SegmentLengths, maxSegments, accepts, own.Purity, false, false, trimFloor);
+            return search(profile, skillset, own, SegmentLengths, maxSegments, accepts, false, false, trimFloor);
         }
 
         /// <summary>
@@ -420,7 +497,7 @@ namespace osu.Game.Rulesets.Osu.OsuSR
             var own = longSumsOf(profile);
             double minimumPurity = longMinimumPurity;
 
-            return search(profile, Skillset.Streams, own, LongSegmentLengths, maxSegments, (first, last) => own.Purity(first, last) >= minimumPurity, own.Purity, true, false, minimumPurity);
+            return search(profile, Skillset.Streams, own, LongSegmentLengths, maxSegments, (first, last) => own.Purity(first, last) >= minimumPurity, true, false, minimumPurity);
         }
 
         /// <summary>
@@ -449,7 +526,7 @@ namespace osu.Game.Rulesets.Osu.OsuSR
                 return share >= SkillsetCombinations.COMBO_MIN_SHARE && !regular && partners.Any(p => p.Purity(first, last) >= SkillsetCombinations.COMBO_MIN_SHARE);
             }
 
-            return search(profile, skillset, own, SegmentLengths, maxSegments, mixed, own.Purity, false, true, null);
+            return search(profile, skillset, own, SegmentLengths, maxSegments, mixed, false, true, null);
         }
 
         /// <summary>The regular segments of a skillset, then its long ones (streams only), then its mixed ones (see <see cref="MapSegment.Long"/>, <see cref="MapSegment.Mixed"/>).</summary>
@@ -472,7 +549,7 @@ namespace osu.Game.Rulesets.Osu.OsuSR
 
         // OSU SR: trimFloor is the skillset's minimum purity, to trim edges that are below it (see trimEdges), or null to keep the window's edges (mixed parts).
         private IReadOnlyList<MapSegment> search(SkillsetProfile profile, Skillset skillset, SkillsetSums own, IReadOnlyList<double> lengths, int maxSegments,
-                                                 Func<int, int, bool> accepts, Func<int, int, double> purityOf, bool isLong, bool isMixed, double? trimFloor)
+                                                 Func<int, int, bool> accepts, bool isLong, bool isMixed, double? trimFloor)
         {
             var objects = profile.Objects;
             var sums = sumsOf(profile);
@@ -528,8 +605,6 @@ namespace osu.Game.Rulesets.Osu.OsuSR
                 if (SnapToBars && profile.Beatmap != null)
                     (first, last) = snapToBars(profile, first, last, SkillsetCombinations.PROPERTY_SKILLSETS.Contains(skillset) ? (_, _) => true : accepts);
 
-                double purity = purityOf(first, last);
-
                 return new MapSegment
                 {
                     Skillset = skillset,
@@ -538,7 +613,8 @@ namespace osu.Game.Rulesets.Osu.OsuSR
                     EndTime = objects[last].GetEndTime(),
                     ObjectCount = last - first + 1,
                     Scores = scores,
-                    Purity = purity,
+                    // OSU SR: always the share of its own skillset, like Shares: a long part had the share of its 33+ note streams only, shown as "x % of streams".
+                    Purity = sums[skillset].Purity(first, last),
                     Labels = labelsOf(sums, first, last),
                     Shares = sharesOf(sums, first, last),
                     Long = isLong,
@@ -657,8 +733,10 @@ namespace osu.Game.Rulesets.Osu.OsuSR
                 FirstObjectTime = objects[first].StartTime,
                 EndTime = objects[last].GetEndTime(),
                 ObjectCount = last - first + 1,
-                Purity = own.Purity(first, last),
-                Labels = SkillsetCombinations.LABEL_SKILLSETS.Where(l => sums[l].Purity(first, last) >= SignificantShare).ToArray(),
+                Purity = sums[segment.Skillset].Purity(first, last),
+                // OSU SR: a skillset that was rated and left out of the labels (too easy next to the hardest one) doesn't come back with the build-up.
+                Labels = SkillsetCombinations.LABEL_SKILLSETS.Where(l => sums[l].Purity(first, last) >= SignificantShare
+                                                                         && (segment.Labels.Contains(l) || segment.LabelStars?.ContainsKey(l) != true)).ToArray(),
                 Shares = sharesOf(sums, first, last),
             };
 
@@ -1016,5 +1094,12 @@ namespace osu.Game.Rulesets.Osu.OsuSR
         IReadOnlyList<HitObject> Objects,
         IReadOnlyDictionary<Skillset, IReadOnlyList<double>> Difficulties,
         IReadOnlyList<NoteFeatures> Notes,
-        IBeatmap? Beatmap);
+        IBeatmap? Beatmap)
+    {
+        /// <summary>Star rating of the whole map, with the mods it was analysed with.</summary>
+        public double StarRating { get; init; }
+
+        /// <summary>How long (ms, map time) the map has notes to play, breaks left out.</summary>
+        public double PlayedLength { get; } = Objects.Zip(Objects.Skip(1), (a, b) => b.StartTime - a.StartTime).Where(gap => gap < SkillsetSegmentFinder.BREAK_GAP).Sum();
+    }
 }
