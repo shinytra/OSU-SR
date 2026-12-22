@@ -23,6 +23,7 @@ namespace osu.Game.OsuSR
     /// How skillsets combine. A part can have several skillsets at once (see <see cref="MapSegment.Labels"/>).
     /// In the alternate mode, a part is played for the picked skillset that dominates it (see <see cref="PlayableAs"/>): weaker skillsets in it are tolerated.
     /// With the combo mode, a part must hold every picked skillset, at a similar (weighted) difficulty, and nothing else.
+    /// These are the numbers and what skillsets are to each other; <see cref="SectionFit"/> decides with them.
     /// </summary>
     public static class SkillsetCombinations
     {
@@ -73,23 +74,38 @@ namespace osu.Game.OsuSR
         public const double PLAYED_MIN_SHARE = 0.55;
 
         /// <summary>
-        /// The share of a part's notes a skillset needs for a part found for another skillset to be played for it (alternate mode, see <see cref="PlayableAs"/>):
-        /// what the finder asks of the skillset's own parts (SkillsetSegmentFinder.DefaultMinimumPurity, checked by a test).
-        /// A part found for a skillset was already found with the purity it needs: it is not checked again.
+        /// Share of a part's notes a skillset needs to count as one of the part's labels (see <see cref="MapSegment.Labels"/>), if it is also hard enough (<see cref="LABEL_STAR_RATIO"/>).
+        /// </summary>
+        public const double SIGNIFICANT_SHARE = 0.25;
+
+        /// <summary>
+        /// The share of a part (in notes, and in difficulty when it is found) that a skillset needs for the part to be one of that skillset:
+        /// what the finder asks of the parts it looks for, and what a session asks of a part found for another skillset (see <see cref="PlayableAs"/>).
+        /// A part found for a skillset already has it: a session doesn't check it again. Lower for skillsets whose patterns are naturally mixed with others.
         /// </summary>
         /// <remarks>
-        /// OSU SR: was 40 % for the note skillsets: a jumps part with 40 % of bursts was played as a bursts part, with fewer bursts than any part found for bursts.
+        /// OSU SR: raised for the common note skillsets (jumps 0.6, streams 0.65, bursts 0.45 before), whose parts players found to hold too little of them.
+        /// Among lucas's maps, the maps with a part of them at 6 to 6.5★ only go from 439 to about 410 (jumps), 263 to about 230 (streams), 164 to 136 (bursts).
+        /// Every note skillset but the sprinkled ones (finger control, sliders) needs a majority of the part (<see cref="PLAYED_MIN_SHARE"/>):
+        /// alt goes from 0.5 to 0.55, spaced streams already were. The other scarce ones (sliders, low AR) and the ones that are a few notes among others by nature
+        /// (finger control, tech, reading) stay: raising them empties them.
+        /// For sessions, it was 40 % for the note skillsets: a jumps part with 40 % of bursts was played as a bursts part, with fewer bursts than any part found for bursts.
         /// </remarks>
         public static double MinimumShare(Skillset skillset) => skillset switch
         {
             Skillset.Jumps => 0.65,
             Skillset.Streams => 0.7,
             Skillset.SpacedStreams => 0.55,
+            // Bursts come with the notes between them (1/2, 1/1): a burst every beat with two notes between is 0.6 to 0.7 of bursts.
             Skillset.Bursts => 0.6,
+            // OSU SR: was 0.5. A majority of what is played.
             Skillset.Alt => 0.55,
             Skillset.FingerControl => 0.35,
+            // Tech and sliders are a few special notes among regular ones.
+            // OSU SR: tech at a quarter of the notes (as many as a label needs): structure is spread over a part, and a tech part is rated as a whole.
             Skillset.Tech => 0.25,
             Skillset.Sliders => 0.25,
+            // Low AR is all the notes of a low AR map but its streams and sparse bits: half of a part is enough, the hardest to read wins.
             Skillset.LowAr => 0.5,
             Skillset.Reading => 0.3,
             _ => 1,
@@ -157,46 +173,8 @@ namespace osu.Game.OsuSR
             return labels.OrderByDescending(l => segment.LabelStars.GetValueOrDefault(l)).ThenByDescending(l => l == segment.Skillset).First();
         }
 
-        /// <summary>
-        /// Which of the picked skillsets a part is played for, in the alternate mode, or null if none (whatever skillset it was found for):
-        /// <list type="bullet">
-        /// <item>a part found for a reading skillset (<see cref="PROPERTY_SKILLSETS"/>) is played for it when it is picked;</item>
-        /// <item>otherwise, for the picked skillset that is its <see cref="Dominant"/> label, with at least its <see cref="MinimumShare"/> of the notes when the part was found
-        /// for another skillset. Other, weaker labels are tolerated (a jumps part with some finger control is a jumps part).</item>
-        /// <item>Alt: never a part with more than <see cref="ALT_MAX_JUMP_SHARE"/> of jumps.</item>
-        /// <item>Families: a part dominated by spaced streams is a streams part too; a spaced streams part needs the spaced streams label, but may be dominated by streams.</item>
-        /// </list>
-        /// Mixed parts are for combos only.
-        /// </summary>
-        public static Skillset? PlayableAs(MapSegment segment, IReadOnlyCollection<Skillset> picked)
-        {
-            if (segment.Mixed || picked.Count == 0)
-                return null;
-
-            if (PROPERTY_SKILLSETS.Contains(segment.Skillset) && picked.Contains(segment.Skillset))
-                return segment.Skillset;
-
-            if (Dominant(segment) is not Skillset dominant)
-                return null;
-
-            foreach (var skillset in picked.OrderByDescending(s => s == dominant).ThenByDescending(s => s == segment.Skillset))
-            {
-                if (PROPERTY_SKILLSETS.Contains(skillset) || !FamilyOf(skillset).Contains(dominant))
-                    continue;
-
-                // OSU SR: alt with jumps is a jumps part (or a combo), even when alt is its hardest.
-                if (skillset == Skillset.Alt && !FewEnoughJumpsForAlt(segment))
-                    continue;
-
-                // A child skillset (spaced streams) needs its own label; the parent (streams) takes whatever of its family dominates.
-                bool labelled = skillset == dominant || segment.Labels.Contains(skillset) || skillset == ParentOf(dominant);
-
-                if (labelled && (skillset == segment.Skillset || ShareOf(segment, skillset) >= MinimumShare(skillset)))
-                    return skillset;
-            }
-
-            return null;
-        }
+        /// <summary>Which of the picked skillsets a part is played for, in the alternate mode, or null if none (see <see cref="SectionFit.Alternate"/>, which also says why).</summary>
+        public static Skillset? PlayableAs(MapSegment segment, IReadOnlyCollection<Skillset> picked) => SectionFit.Alternate(segment, picked).PlayedFor;
 
         /// <summary>
         /// A part as it is played for <paramref name="skillset"/> (see <see cref="PlayableAs"/>), which may not be the skillset it was found for:
@@ -230,36 +208,8 @@ namespace osu.Game.OsuSR
         /// <summary>How many regular parts of a skillset the finder keeps per map, when <paramref name="common"/> is what the common skillsets get.</summary>
         public static int SegmentsPerMap(Skillset skillset, int common) => SCARCE_SKILLSETS.Contains(skillset) && common < int.MaxValue - SCARCE_EXTRA_SEGMENTS ? common + SCARCE_EXTRA_SEGMENTS : common;
 
-        /// <summary>
-        /// Whether a part is a combo of the picked skillsets: all of them, nothing else, at a similar level.
-        /// <list type="bullet">
-        /// <item>Its labels are all picked (or of the same family as a picked one).</item>
-        /// <item>Every picked skillset makes up at least <see cref="COMBO_MIN_SHARE"/> of its notes.</item>
-        /// <item>The weighted stars of every picked skillset (from its own notes, see <see cref="MapSegment.LabelStars"/>) are at least
-        /// <see cref="LABEL_STAR_RATIO"/> of the hardest skillset of the part: otherwise the part is just a part of the hardest one.</item>
-        /// </list>
-        /// Parts made or changed by the player have no shares or stars per skillset: their labels decide.
-        /// </summary>
-        public static bool IsComboMatch(MapSegment segment, IReadOnlyCollection<Skillset> picked)
-        {
-            if (picked.Count == 0)
-                return false;
-
-            var allowed = Allowed(picked);
-
-            if (!segment.Labels.All(allowed.Contains))
-                return false;
-
-            foreach (var skillset in picked)
-            {
-                double share = segment.Shares.TryGetValue(skillset, out double s) ? s : segment.Labels.Contains(skillset) ? 1 : 0;
-
-                if (share < COMBO_MIN_SHARE)
-                    return false;
-            }
-
-            return segment.LabelStars == null || IsCoherent(segment.LabelStars, picked);
-        }
+        /// <summary>Whether a part is a combo of the picked skillsets (see <see cref="SectionFit.Combo"/>, which also says why).</summary>
+        public static bool IsComboMatch(MapSegment segment, IReadOnlyCollection<Skillset> picked) => SectionFit.Combo(segment, picked).Fits;
 
         /// <summary>
         /// Whether the picked skillsets are at a similar level in a part: each one's weighted stars are at least <see cref="LABEL_STAR_RATIO"/>

@@ -92,35 +92,8 @@ namespace osu.Game.Rulesets.Osu.OsuSR
         /// <summary>Minimum number of matching notes in a segment.</summary>
         public int MinimumMatchingObjects { get; init; } = 8;
 
-        /// <summary>
-        /// Minimum share of a segment's notes that must match the skillset. Lower for skillsets whose patterns are naturally mixed with others.
-        /// </summary>
-        /// <remarks>
-        /// OSU SR: raised for the common note skillsets (jumps 0.6, streams 0.65, bursts 0.45 before), whose parts players found to hold too little of them.
-        /// Among lucas's maps, the maps with a part of them at 6 to 6.5★ only go from 439 to about 410 (jumps), 263 to about 230 (streams), 164 to 136 (bursts).
-        /// Every note skillset but the sprinkled ones (finger control, sliders) needs a majority of the part (<see cref="SkillsetCombinations.PLAYED_MIN_SHARE"/>):
-        /// alt goes from 0.5 to 0.55, spaced streams already were. The other scarce ones (sliders, low AR) and the ones that are a few notes among others by nature
-        /// (finger control, tech, reading) stay: raising them empties them.
-        /// </remarks>
-        public static double DefaultMinimumPurity(Skillset skillset) => skillset switch
-        {
-            Skillset.Jumps => 0.65,
-            Skillset.Streams => 0.7,
-            Skillset.SpacedStreams => 0.55,
-            // Bursts come with the notes between them (1/2, 1/1): a burst every beat with two notes between is 0.6 to 0.7 of bursts.
-            Skillset.Bursts => 0.6,
-            // OSU SR: was 0.5. A majority of what is played (SkillsetCombinations.PLAYED_MIN_SHARE).
-            Skillset.Alt => 0.55,
-            Skillset.FingerControl => 0.35,
-            // Tech and sliders are a few special notes among regular ones.
-            // OSU SR: tech at a quarter of the notes (as many as a label needs): structure is spread over a part, and a tech part is rated as a whole.
-            Skillset.Tech => 0.25,
-            Skillset.Sliders => 0.25,
-            // Low AR is all the notes of a low AR map but its streams and sparse bits: half of a part is enough, the hardest to read wins.
-            Skillset.LowAr => 0.5,
-            Skillset.Reading => 0.3,
-            _ => throw new ArgumentOutOfRangeException(nameof(skillset), skillset, null),
-        };
+        /// <summary>Minimum share of a segment's notes that must match the skillset (see <see cref="SkillsetCombinations.MinimumShare"/>).</summary>
+        public static double DefaultMinimumPurity(Skillset skillset) => SkillsetCombinations.MinimumShare(skillset);
 
         /// <summary>The note patterns that count for a skillset.</summary>
         public static NotePattern PatternsFor(Skillset skillset) => skillset switch
@@ -140,7 +113,7 @@ namespace osu.Game.Rulesets.Osu.OsuSR
         };
 
         /// <summary>Share of a segment's notes a skillset needs to count as one of the segment's labels (see <see cref="MapSegment.Labels"/>).</summary>
-        public double SignificantShare { get; init; } = 0.25;
+        public double SignificantShare { get; init; } = SkillsetCombinations.SIGNIFICANT_SHARE;
 
         // OSU SR: the scarce skillsets keep a few more parts per map than asked for (see SkillsetCombinations.SegmentsPerMap), here and in FindRefinedSegments.
         IReadOnlyList<MapSegment> ISkillsetSegmentFinder.FindSegments(IWorkingBeatmap beatmap, Skillset skillset, int maxSegments, CancellationToken cancellationToken)
@@ -392,9 +365,6 @@ namespace osu.Game.Rulesets.Osu.OsuSR
         /// </summary>
         public IEnumerable<Mod> AnalysisMods => Mods.Where(SegmentCache.AffectsIndex);
 
-        /// <summary>A label counts if its weighted stars are at least this share of the hardest label's (6★ next to 8★ is 0.75: it doesn't count).</summary>
-        public const double LABEL_STAR_RATIO = SkillsetCombinations.LABEL_STAR_RATIO;
-
         /// <summary>The skillsets that describe how a part is read rather than its notes: never labels, but rated for the combo mode when they have a combo's share.</summary>
         private static readonly Skillset[] reading_skillsets = { Skillset.Reading, Skillset.LowAr };
 
@@ -499,7 +469,7 @@ namespace osu.Game.Rulesets.Osu.OsuSR
                 // A skillset that has (almost) all of the notes is the part as it is.
                 var rawStars = rated.ToDictionary(l => l, l => sums[l].Purity(first, last) >= 0.999 ? rater.Whole : rater.Only(l, () => timesOf(l)));
                 var weighted = Weights.Adjust(rawStars);
-                var retained = candidates.Count == 0 ? candidates : candidates.Where(l => weighted[l] >= candidates.Max(c => weighted[c]) * LABEL_STAR_RATIO).ToList();
+                var retained = SectionFit.HardestLabels(candidates, weighted);
 
                 // OSU SR: the star rating of a part is the one of the part as it is played (every note), whatever its skillsets: it is what the star range and the HUD show.
                 // The notes of one skillset alone (rawStars, LabelStars) only serve to compare skillsets: they leave out the notes between, so they undervalue a hard part.
@@ -625,9 +595,7 @@ namespace osu.Game.Rulesets.Osu.OsuSR
             double minimumPurity = minimumPurityFor(skillset);
             var jumps = sums[Skillset.Jumps];
 
-            // OSU SR: an alt part has few jumps (SkillsetCombinations.ALT_MAX_JUMP_SHARE): a part of alt among jumps is a jumps part, or a combo (mixed parts).
-            bool accepts(int first, int last) => own.Share(first, last) >= minimumPurity
-                                                 && (skillset != Skillset.Alt || jumps.Purity(first, last) <= SkillsetCombinations.ALT_MAX_JUMP_SHARE);
+            bool accepts(int first, int last) => SectionFit.IsRegular(skillset, own.Share(first, last), jumps.Purity(first, last), minimumPurity);
 
             return search(profile, skillset, own, SegmentLength, maxSegments, accepts, false, false);
         }
@@ -673,9 +641,8 @@ namespace osu.Game.Rulesets.Osu.OsuSR
             // OSU SR: alt with too many jumps for an alt part is a part for the combo mode too (alt + jumps), however much alt it has.
             bool mixed(int first, int last)
             {
-                double share = own.Purity(first, last);
-                bool regular = own.Share(first, last) >= minimumPurity && (skillset != Skillset.Alt || jumps.Purity(first, last) <= SkillsetCombinations.ALT_MAX_JUMP_SHARE);
-                return share >= SkillsetCombinations.COMBO_MIN_SHARE && !regular && partners.Any(p => p.Purity(first, last) >= SkillsetCombinations.COMBO_MIN_SHARE);
+                bool regular = SectionFit.IsRegular(skillset, own.Share(first, last), jumps.Purity(first, last), minimumPurity);
+                return SectionFit.IsMixed(own.Purity(first, last), regular, partners.Select(p => p.Purity(first, last)));
             }
 
             return search(profile, skillset, own, SegmentLength, maxSegments, mixed, false, true);
@@ -850,17 +817,12 @@ namespace osu.Game.Rulesets.Osu.OsuSR
             var sums = sumsOf(profile);
             var own = segment.Long ? longSumsOf(profile) : sums[segment.Skillset];
 
-            // A mixed segment only needs a combo's share of its skillset (it is below a regular segment's purity by definition).
+            // What is played must still be mostly the skillset that was asked for (see SectionFit.PlayedMinimumShare).
             // OSU SR: a part played for another skillset than the one it was found for (its dominant one) may be less pure than that skillset's own parts:
             // it must not get less pure than it is.
-            // OSU SR: nor much less pure than it is (ExtensionMaxPurityLoss): 12 s of build-up took a part of bursts at 0.7 down to the 0.45 a bursts part needed.
-            // And what is played stays mostly the skillset (SkillsetCombinations.PLAYED_MIN_SHARE), or doesn't get less pure for the sprinkled ones (finger control, sliders).
-            // The property skillsets (tech, low AR, reading) may lose more than that, down to half of their margin: their notes are the other skillsets' notes.
             double current = own.Purity(first, last);
             double floor = Math.Min(segment.Long ? longMinimumPurity : minimumPurityFor(segment.Skillset), current);
-            double minimumPurity = segment.Mixed ? SkillsetCombinations.COMBO_MIN_SHARE
-                : Math.Max(current - (current - floor) * ExtensionMaxMarginLoss, SkillsetCombinations.PROPERTY_SKILLSETS.Contains(segment.Skillset) ? floor
-                    : Math.Max(current - ExtensionMaxPurityLoss, Math.Min(PlayedMinimumShare, current)));
+            double minimumPurity = SectionFit.PlayedMinimumShare(segment, current, floor, ExtensionMaxMarginLoss, ExtensionMaxPurityLoss, PlayedMinimumShare);
 
             // OSU SR: nor may what is added be so much harder than the part that the skillset is no longer what is hard in it.
             double minimumWeighted = segment.Mixed ? 0 : Math.Min(floor, own.WeightedShare(first, last));
