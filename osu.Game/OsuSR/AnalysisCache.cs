@@ -43,7 +43,8 @@ namespace osu.Game.OsuSR
         /// Changes when a map's profile would: the pattern classifier, lazer's evaluators or star rating (an upstream update), what the finder records of a note, or the format.
         /// The ratings go with it (they are of the notes of a pattern).
         /// </summary>
-        public const int PROFILE_VERSION = 1;
+        /// <remarks>2: more alt (moderate snaps at alt speed, runs of 5 notes, the first note of a run).</remarks>
+        public const int PROFILE_VERSION = 2;
 
         /// <summary>
         /// Changes when the same section of the same map would get other raw stars: the section difficulty calculator, how long it goes on for,

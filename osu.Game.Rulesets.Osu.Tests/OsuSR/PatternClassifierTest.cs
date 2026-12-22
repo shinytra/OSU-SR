@@ -92,14 +92,14 @@ namespace osu.Game.Rulesets.Osu.Tests.OsuSR
         [Test]
         public void TestOneSharpTurnDoesNotCutAnAltRun()
         {
-            // 1/2 at 230 BPM (130 ms) in a line, turning back every 6 notes with a move a bit over 2 radii: still alternation.
+            // 1/2 at 230 BPM (130 ms) in a line, turning back every 6 notes with a move of 2.8 radii: still alternation.
             const double beat = 60_000 / 230.0;
-            var moderate = classify(times(beat / 2, 48).Select((t, i) => (t, backAndForth(i, 6, 1.2f, 2.2f))), beat);
+            var moderate = classify(times(beat / 2, 48).Select((t, i) => (t, backAndForth(i, 6, 1.2f, 2.8f))), beat);
             Assert.That(moderate.Count(n => n.Pattern.HasFlag(NotePattern.Alt)), Is.GreaterThan(moderate.Length * 0.95));
             Assert.That(moderate.Any(n => n.Pattern.HasFlag(NotePattern.Jump)), Is.False);
 
             // With a wide snap (5 radii) instead, that is a jump, and the runs between are too short.
-            var wide = classify(times(beat / 2, 48).Select((t, i) => (t, backAndForth(i, 5, 1.2f, 5f))), beat);
+            var wide = classify(times(beat / 2, 48).Select((t, i) => (t, backAndForth(i, 4, 1.2f, 5f))), beat);
             Assert.That(wide.Any(n => n.Pattern.HasFlag(NotePattern.Alt)), Is.False);
             Assert.That(wide.Count(n => n.Pattern.HasFlag(NotePattern.Jump)), Is.GreaterThanOrEqualTo(8));
         }
@@ -113,8 +113,52 @@ namespace osu.Game.Rulesets.Osu.Tests.OsuSR
             Assert.That(notes.All(n => n.Pattern.HasFlag(NotePattern.Alt)));
 
             // A whole pause does.
-            var paused = classify(times(beat / 2, 9).Select((t, i) => (i >= 4 ? t + 100 : t, flowing(i, 1.2f))), beat);
+            var paused = classify(times(beat / 2, 8).Select((t, i) => (i >= 4 ? t + 100 : t, flowing(i, 1.2f))), beat);
             Assert.That(paused.Any(n => n.Pattern.HasFlag(NotePattern.Alt)), Is.False);
+        }
+
+        [TestCase(0.25, 2.8f, true, TestName = "1/4 zigzags of 2.8 radii at alt speed are a slow stream")]
+        [TestCase(0.25, 3.5f, false, TestName = "1/4 zigzags of 3.5 radii at alt speed are jumps")]
+        [TestCase(0.5, 2.3f, true, TestName = "1/2 zigzags of 2.3 radii at alt speed are alt")]
+        [TestCase(0.5, 2.7f, false, TestName = "1/2 zigzags of 2.7 radii at alt speed are jumps")]
+        public void TestSpacingDecidesBetweenAltAndSnaps(double snap, float distance, bool alt)
+        {
+            const double gap = 120;
+            var notes = classify(times(gap, 40).Zip(zigzag(40, distance * radius)), gap / snap).Skip(2).ToArray();
+
+            Assert.That(notes.All(n => n.AngleDegrees < PatternClassifier.FLOW_ANGLE));
+            Assert.That(notes.Count(n => n.Pattern.HasFlag(NotePattern.Alt)), alt ? Is.EqualTo(notes.Length) : Is.Zero);
+            Assert.That(notes.Count(n => n.Pattern.HasFlag(NotePattern.Jump)), alt ? Is.Zero : Is.EqualTo(notes.Length));
+        }
+
+        [TestCase(5, true, TestName = "Groups of 5 notes at alt speed are alt")]
+        [TestCase(4, false, TestName = "Groups of 4 notes at alt speed are single-tapped")]
+        public void TestSlowBurstsAreAlt(int length, bool alt)
+        {
+            // 1/4 at 120 BPM (125 ms), each group starting on a beat after a pause of a beat or more: too slow for bursts.
+            const double beat = 60_000 / 120.0;
+            var objects = Enumerable.Range(0, 10).SelectMany(g => Enumerable.Range(0, length).Select(i => ((g * 3 + i / 4.0) * beat, flowing(g * length + i, 1.2f))));
+            var notes = classify(objects, beat);
+
+            // All the notes of the groups, the first ones included, like the notes of a burst.
+            Assert.That(notes.Count(n => n.Pattern.HasFlag(NotePattern.Alt)), alt ? Is.EqualTo(notes.Length) : Is.Zero);
+            Assert.That(notes.Any(n => n.Pattern.HasFlag(NotePattern.Burst) || n.Pattern.HasFlag(NotePattern.Jump)), Is.False);
+        }
+
+        [Test]
+        public void TestAJumpToAnAltRunIsAJump()
+        {
+            // Groups of 6 notes at 125 ms, a beat apart, on opposite sides of the playfield: the move to each group is a jump, the rest is alt.
+            const double beat = 60_000 / 120.0;
+            var objects = Enumerable.Range(0, 60).Select(i => ((i / 6 * 2.25 + i % 6 / 4.0) * beat, new Vector2(i / 6 % 2 * 350 + 20 + i % 6 * 1.2f * radius / 2, 150)));
+            var notes = classify(objects, beat);
+
+            for (int i = 0; i < notes.Length; i++)
+            {
+                bool first = (i + 1) % 6 == 0;
+                Assert.That(notes[i].Pattern.HasFlag(NotePattern.Jump), Is.EqualTo(first), $"note {i + 1}");
+                Assert.That(notes[i].Pattern.HasFlag(NotePattern.Alt), Is.EqualTo(!first), $"note {i + 1}");
+            }
         }
 
         [Test]
