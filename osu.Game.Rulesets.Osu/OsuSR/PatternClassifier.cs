@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using osu.Game.Beatmaps;
+using osu.Game.Beatmaps.ControlPoints;
 using osu.Game.Rulesets.Difficulty.Preprocessing;
 using osu.Game.Rulesets.Osu.Difficulty.Preprocessing;
 using osu.Game.Rulesets.Osu.Objects;
@@ -24,10 +25,15 @@ namespace osu.Game.Rulesets.Osu.OsuSR
         /// A 1/2 to 1/1 move of 2+ radii, slower than stream speed (it may land on the first note of a burst): a snap (angle under <see cref="PatternClassifier.FLOW_ANGLE"/>) at any speed,
         /// a move of <see cref="PatternClassifier.ALT_MAX_DISTANCE"/>+ radii at any speed, or any angle when slow enough to be single-tapped.
         /// A moderate flowing move in an alt run is <see cref="Alt"/> instead (never both).
+        /// The cursor speed corrects the rhythm where a map's tempo misleads it: a crawling 1/1 (under <see cref="PatternClassifier.JUMP_MIN_SPEED"/>) is no jump,
+        /// a fast move (<see cref="PatternClassifier.JUMP_FAST_SPEED"/>+) is one on any straight snap.
         /// </summary>
         Jump = 1 << 0,
 
-        /// <summary>Part of a chain of 2 to 8 notes at stream speed (gaps up to <see cref="PatternClassifier.STREAM_MAX_DELTA"/>). Never together with <see cref="Alt"/>.</summary>
+        /// <summary>
+        /// Part of a chain of 2 to 8 notes at stream speed (gaps up to <see cref="PatternClassifier.STREAM_MAX_DELTA"/>), or the single close 1/2 note between two such chains
+        /// (of <see cref="PatternClassifier.BURST_TRAIN_MIN_CHAIN"/>+ notes). Never together with <see cref="Alt"/>.
+        /// </summary>
         Burst = 1 << 1,
 
         /// <summary>Part of a chain of 9+ notes at stream speed, spaced ones included.</summary>
@@ -132,6 +138,44 @@ namespace osu.Game.Rulesets.Osu.OsuSR
 
         /// <summary>Minimum distance (radii) of a jump, or of a spaced stream step.</summary>
         public const double JUMP_MIN_DISTANCE = 2;
+
+        /// <summary>
+        /// Slowest cursor (radii per second, as played) of a jump: 2 radii in a 1/1 at 180 BPM, 3 in a 1/1 at 120 BPM.
+        /// </summary>
+        /// <remarks>OSU SR: 1/1 moves of slow maps had time to spare (2 radii in 600 ms at 100 BPM) and were jumps all the same.</remarks>
+        public const double JUMP_MIN_SPEED = 6;
+
+        /// <summary>
+        /// From this cursor speed (radii per second, as played), a move of jump distance is a jump whatever its (straight) snap: 3 radii (<see cref="ALT_MAX_DISTANCE"/>) in a 1/2 at 180 BPM.
+        /// </summary>
+        /// <remarks>
+        /// OSU SR: maps timed at half their tempo have their jumps on 1/4 (167 ms at 90 BPM), and 1/2 jumps at 240 BPM are 1/4 at 120: they were nothing, or alt.
+        /// Alt is about ms, so what takes a move out of it can't be about beats only.
+        /// </remarks>
+        public const double JUMP_FAST_SPEED = 18;
+
+        /// <summary>Moves slower than this (ms, as played: a 1/1 at 120 BPM) are only jumps from their rhythm: <see cref="JUMP_FAST_SPEED"/> doesn't make one of the first move after a pause.</summary>
+        public const double JUMP_FAST_MAX_DELTA = 500;
+
+        /// <summary>A single move of at least this distance (radii) between jumps is one of them: a run of jumps with one a bit shorter is a run of jumps.</summary>
+        public const double JUMP_HOLD_DISTANCE = 1.5;
+
+        /// <summary>
+        /// A single gap at most this many times over the limit of a speed (stream, alt), between gaps within it, doesn't break the run: 115 ms in a stream, 165 ms in alt.
+        /// </summary>
+        public const double SPEED_HOLD = 1.1;
+
+        /// <summary>...as long as it is at most this many times the gap before or after it: a late note is, a 1/3 in 1/4 (1.33) is another rhythm.</summary>
+        public const double SPEED_HOLD_NEIGHBOUR = 1.25;
+
+        /// <summary>
+        /// A gap within this (ms, in map time) of a usual snap is that snap. Files keep whole ms (up to 1 ms off for a gap), and hand-placed or converted notes a few more.
+        /// It is under half of what separates 1/3 from 3/8 up to 250 BPM, and the nearest snap is taken.
+        /// </summary>
+        public const double SNAP_TOLERANCE = 5;
+
+        /// <summary>Shortest burst that takes in the single 1/2 note between it and the next one. (Two notes are a double: doubles among 1/2 are not a train of bursts.)</summary>
+        public const int BURST_TRAIN_MIN_CHAIN = 3;
 
         /// <summary>Moves at least this open (degrees) flow, tighter ones are snaps. Only decides between <see cref="NotePattern.Jump"/> and <see cref="NotePattern.Alt"/> at alt speed.</summary>
         public const double FLOW_ANGLE = 110;
@@ -246,6 +290,8 @@ namespace osu.Game.Rulesets.Osu.OsuSR
 
             double[] beatFraction = new double[count];
             double[] delta = new double[count];
+            // The gap as played (ms) its snap stands for: the same as delta but for a few ms, without the jitter. What speeds are decided on.
+            double[] pace = new double[count];
             double[] distance = new double[count];
             double?[] angle = new double?[count];
             bool[] active = new bool[count];
@@ -256,7 +302,18 @@ namespace osu.Game.Rulesets.Osu.OsuSR
                 double beatLength = beatmap.ControlPointInfo.TimingPointAt(bases[i].StartTime).BeatLength;
 
                 delta[i] = notes[i].DeltaTime;
-                beatFraction[i] = beatLength > 0 ? (bases[i].StartTime - previous.StartTime) / beatLength : double.PositiveInfinity;
+                pace[i] = delta[i];
+                beatFraction[i] = double.PositiveInfinity;
+
+                if (beatLength > 0)
+                {
+                    double beats = beatsBetween(beatmap.ControlPointInfo, previous.StartTime, bases[i].StartTime);
+                    beatFraction[i] = snapped(beats, beatLength);
+
+                    if (beats > 0)
+                        pace[i] = delta[i] * beatFraction[i] / beats;
+                }
+
                 distance[i] = notes[i].LazyJumpDistance / OsuDifficultyHitObject.NORMALISED_RADIUS;
                 angle[i] = notes[i].Angle * 180 / Math.PI;
                 active[i] = bases[i] is not Spinner && previous is not Spinner && notes[i].DeltaTime * notes[i].ClockRate <= max_active_delta;
@@ -265,8 +322,10 @@ namespace osu.Game.Rulesets.Osu.OsuSR
             // Stream-speed chains. A chain of N notes has N-1 fast transitions; the note before the first fast transition starts the chain.
             int[] chainLength = new int[count];
             bool[] spaced = new bool[count];
+            // OSU SR: (a ms more for 1/4 and 1/3: at 142 BPM, 1/4 is 105 or 106 ms in a file, and every other note of a burst used to be out of it.)
+            bool[] streamStep = held(i => active[i] && pace[i] <= STREAM_MAX_DELTA + (jumpRhythm(i) ? 0 : 1), i => active[i] && heldSpeed(i, STREAM_MAX_DELTA), 1);
 
-            foreach (var (start, end) in runs(i => active[i] && delta[i] <= STREAM_MAX_DELTA))
+            foreach (var (start, end) in runs(i => streamStep[i]))
             {
                 int transitions = end - start;
 
@@ -294,9 +353,12 @@ namespace osu.Game.Rulesets.Osu.OsuSR
 
             // Runs too fast to single-tap: no gap above the alt limit, long enough to need alternating.
             // OSU SR: a jump at alt speed (see altSpeedJump) breaks the run: jumps aren't alternation, and a run cut by jumps must be long enough without them.
+            // OSU SR: but not a single one among flowing notes, unless it is wide: one sharper turn is still alternation. Nor does a single gap a bit too long.
             bool[] inAltRun = new bool[count];
+            bool[] altStep = held(i => active[i] && within(pace[i], ALT_MAX_DELTA) && !altSpeedJump(i),
+                i => active[i] && (altSpeedJump(i) ? distance[i] < ALT_MAX_DISTANCE : distance[i] < JUMP_MIN_DISTANCE && heldSpeed(i, ALT_MAX_DELTA)), 2);
 
-            foreach (var (start, end) in runs(i => active[i] && delta[i] <= ALT_MAX_DELTA && !altSpeedJump(i)))
+            foreach (var (start, end) in runs(i => altStep[i]))
             {
                 if (end - start + 1 < ALT_MIN_LENGTH)
                     continue;
@@ -358,28 +420,22 @@ namespace osu.Game.Rulesets.Osu.OsuSR
                 if (active[i])
                 {
                     double fraction = beatFraction[i];
-                    bool jumpRhythm = fraction >= JUMP_MIN_BEAT_FRACTION && fraction <= JUMP_MAX_BEAT_FRACTION;
-                    bool altSpeed = delta[i] > STREAM_MAX_DELTA && delta[i] <= ALT_MAX_DELTA;
-                    bool alt = altSpeed && inAltRun[i] && chain == 0;
+                    bool alt = !streamStep[i] && altStep[i] && inAltRun[i] && chain == 0;
 
                     // Without an angle (first moves, after spinners) a move can't be told snap or flow, so it is no jump.
                     // At alt speed, a snap or a very wide move is a jump (aim decides) and a moderate flowing move is alt (the tapping decides): never both.
-                    if (delta[i] > STREAM_MAX_DELTA && jumpRhythm && distance[i] >= JUMP_MIN_DISTANCE && angle[i] != null)
-                    {
-                        if (alt && !altSpeedJump(i))
-                            pattern |= NotePattern.Alt;
-                        else
-                            pattern |= NotePattern.Jump;
-                    }
-                    else if (alt)
+                    // (The jumps that a run of alt holds are alt: altStep leaves the others out.)
+                    if (alt)
                         pattern |= NotePattern.Alt;
+                    else if (jumpMove(i) && angle[i] != null)
+                        pattern |= NotePattern.Jump;
 
                     if (isFingerControl(i))
                         pattern |= NotePattern.FingerControl;
 
                     // Spacing against the rhythm: faster than the previous note, and a jump clearly further than the previous move.
                     bool againstRhythm = i > 0 && active[i - 1] && fraction <= JUMP_MAX_BEAT_FRACTION
-                                         && delta[i] <= delta[i - 1] * TECH_FASTER
+                                         && pace[i] <= pace[i - 1] * TECH_FASTER
                                          && distance[i] >= JUMP_MIN_DISTANCE && distance[i] >= Math.Max(distance[i - 1], 0.5) * TECH_FURTHER;
 
                     if (againstRhythm && chain < STREAM_LENGTH)
@@ -423,18 +479,84 @@ namespace osu.Game.Rulesets.Osu.OsuSR
                 result[i] = new NoteFeatures(beatFraction[i], delta[i], distance[i], angle[i], chain, visible, overlaps, pattern);
             }
 
+            holdSingleNotes();
             return result;
+
+            // OSU SR: one note doesn't change what a run is. A note that misses its neighbours' pattern by a little, between notes that have it, has it too.
+            // (From the labels before any of this, so nothing spreads from note to note.)
+            void holdSingleNotes()
+            {
+                var patterns = result.Select(n => n.Pattern).ToArray();
+
+                bool has(int k, NotePattern pattern) => k >= 0 && k < count && patterns[k].HasFlag(pattern);
+                bool between(int k, NotePattern pattern) => has(k - 1, pattern) && has(k + 1, pattern) && (has(k - 2, pattern) || has(k + 2, pattern));
+                bool inBurst(int k) => k >= 0 && k < count && chainLength[k] >= BURST_TRAIN_MIN_CHAIN && chainLength[k] < STREAM_LENGTH;
+
+                for (int i = 0; i < count; i++)
+                {
+                    const NotePattern notes_of_their_own = NotePattern.Jump | NotePattern.Burst | NotePattern.Stream | NotePattern.Alt;
+                    var added = NotePattern.None;
+
+                    if (!active[i])
+                        continue;
+
+                    if ((patterns[i] & notes_of_their_own) == 0)
+                    {
+                        // A jump a bit short among jumps.
+                        if (between(i, NotePattern.Jump) && angle[i] != null && distance[i] >= JUMP_HOLD_DISTANCE && jumpRhythm(i) && cursorSpeed(i) >= JUMP_MIN_SPEED)
+                            added |= NotePattern.Jump;
+                        // The one 1/2 note between two bursts, on the way from one to the other: the train goes on.
+                        else if (inBurst(i - 1) && inBurst(i + 1) && active[i + 1] && beatFraction[i] <= 0.55 && beatFraction[i + 1] <= 0.55
+                                 && distance[i] < JUMP_MIN_DISTANCE && distance[i + 1] < JUMP_MIN_DISTANCE)
+                            added |= NotePattern.Burst;
+                    }
+
+                    // The number of objects on screen goes up and down by one with the rhythm.
+                    if (has(i - 1, NotePattern.LowAr) && has(i + 1, NotePattern.LowAr) && !has(i, NotePattern.LowAr)
+                        && result[i].VisibleObjects >= LOW_AR_MIN_VISIBLE - 1 && chainLength[i] < STREAM_LENGTH)
+                        added |= NotePattern.LowAr;
+
+                    if (added != NotePattern.None)
+                        result[i] = result[i] with { Pattern = patterns[i] | added };
+                }
+            }
 
             double spacedShare(int from, int to) => (double)Enumerable.Range(from, to - from + 1).Count(k => distance[k] >= JUMP_MIN_DISTANCE) / (to - from + 1);
 
-            // A move at alt speed that aim decides: a snap (under FLOW_ANGLE) of jump spacing, or any move of ALT_MAX_DISTANCE or more, at jump rhythm.
-            bool altSpeedJump(int k) => active[k] && delta[k] > STREAM_MAX_DELTA && delta[k] <= ALT_MAX_DELTA && angle[k] != null
-                                        && beatFraction[k] >= JUMP_MIN_BEAT_FRACTION && beatFraction[k] <= JUMP_MAX_BEAT_FRACTION
-                                        && distance[k] >= JUMP_MIN_DISTANCE && (angle[k] < FLOW_ANGLE || distance[k] >= ALT_MAX_DISTANCE);
+            // A move at alt speed that aim decides: a snap (under FLOW_ANGLE) of jump spacing, or any move of ALT_MAX_DISTANCE or more at jump rhythm.
+            // (Flowing 1/4 at that speed is a slow stream, however wide: that is alt.)
+            bool altSpeedJump(int k) => jumpMove(k) && within(pace[k], ALT_MAX_DELTA) && angle[k] != null && (angle[k] < FLOW_ANGLE || (distance[k] >= ALT_MAX_DISTANCE && jumpRhythm(k)));
 
             // A move that aim decides: jump spacing at jump rhythm (snap or flow, at any speed slower than streams).
-            bool wideMove(int k) => active[k] && delta[k] > STREAM_MAX_DELTA && distance[k] >= JUMP_MIN_DISTANCE
-                                    && beatFraction[k] >= JUMP_MIN_BEAT_FRACTION && beatFraction[k] <= JUMP_MAX_BEAT_FRACTION;
+            bool wideMove(int k) => active[k] && !streamStep[k] && distance[k] >= JUMP_MIN_DISTANCE && jumpRhythm(k);
+
+            bool jumpRhythm(int k) => beatFraction[k] >= JUMP_MIN_BEAT_FRACTION && beatFraction[k] <= JUMP_MAX_BEAT_FRACTION;
+
+            // A move of jump spacing, slower than streams, that has the rhythm of a jump and isn't too slow for one, or is fast whatever its rhythm
+            // (but a triplet: a map timed at half or twice its tempo has straight snaps, and a triplet is a rhythm to control).
+            bool jumpMove(int k) => active[k] && !streamStep[k] && distance[k] >= JUMP_MIN_DISTANCE
+                                    && (jumpRhythm(k) ? cursorSpeed(k) >= JUMP_MIN_SPEED : !isOddSnap(beatFraction[k]) && pace[k] <= JUMP_FAST_MAX_DELTA && cursorSpeed(k) >= JUMP_FAST_SPEED);
+
+            // Radii per second, as played.
+            double cursorSpeed(int k) => pace[k] > 0 ? distance[k] * 1000 / pace[k] : 0;
+
+            // Whether a gap over a speed's limit is close enough to it, and to the gaps around it, to be a late note rather than a pause.
+            bool heldSpeed(int k, double limit) => pace[k] <= limit * SPEED_HOLD && pace[k] <= Math.Max(pace[k - 1], pace[k + 1]) * SPEED_HOLD_NEIGHBOUR;
+
+            // The notes that match, and the single ones that nearly do between notes that match (this many on each side).
+            bool[] held(Func<int, bool> matches, Func<int, bool> nearly, int neighbours)
+            {
+                bool[] plain = Enumerable.Range(0, count).Select(matches).ToArray();
+                bool[] all = (bool[])plain.Clone();
+
+                for (int i = neighbours; i < count - neighbours; i++)
+                {
+                    if (!plain[i] && Enumerable.Range(1, neighbours).All(n => plain[i - n] && plain[i + n]) && nearly(i))
+                        all[i] = true;
+                }
+
+                return all;
+            }
 
             // OSU SR: finger control is what is left when the rhythm, not the spacing or the stream speed, is the difficulty.
             // It used to be any rhythm change (1/2 then 1/1) or odd snap outside streams: almost every note of a jump map or of a burst map got it.
@@ -523,6 +645,48 @@ namespace osu.Game.Rulesets.Osu.OsuSR
                     yield return (start, i);
                 }
             }
+        }
+
+        /// <summary>Whether a gap (ms) is within a speed's limit, rounding aside.</summary>
+        private static bool within(double gap, double limit) => gap <= limit + 0.05;
+
+        /// <summary>The beats between two times, each tempo counted for the time it lasts (a note right after a tempo change is not a gap in the new tempo).</summary>
+        private static double beatsBetween(ControlPointInfo controlPoints, double from, double to)
+        {
+            var timingPoint = controlPoints.TimingPointAt(from);
+
+            if (ReferenceEquals(timingPoint, controlPoints.TimingPointAt(to)) || timingPoint.BeatLength <= 0)
+                return (to - from) / controlPoints.TimingPointAt(to).BeatLength;
+
+            double beats = 0;
+
+            foreach (var next in controlPoints.TimingPoints)
+            {
+                if (next.Time <= from || next.BeatLength <= 0)
+                    continue;
+
+                if (next.Time >= to)
+                    break;
+
+                beats += (next.Time - from) / timingPoint.BeatLength;
+                from = next.Time;
+                timingPoint = next;
+            }
+
+            return beats + (to - from) / timingPoint.BeatLength;
+        }
+
+        /// <summary>The usual snap (multiples of 1/8 and 1/6 of a beat) a gap in beats stands for, within <see cref="SNAP_TOLERANCE"/>, or the gap as it is.</summary>
+        private static double snapped(double beats, double beatLength)
+        {
+            // In 1/24 of a beat, 1/8 is 3 and 1/6 is 4.
+            double units = beats * 24;
+            double nearest = Math.Round(units / 3) * 3;
+
+            if (Math.Abs(Math.Round(units / 4) * 4 - units) < Math.Abs(nearest - units))
+                nearest = Math.Round(units / 4) * 4;
+
+            return nearest > 0 && Math.Abs(nearest - units) / 24 * beatLength <= SNAP_TOLERANCE ? nearest / 24 : beats;
         }
 
         /// <summary>
