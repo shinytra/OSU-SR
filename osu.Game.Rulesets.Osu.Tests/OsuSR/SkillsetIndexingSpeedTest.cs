@@ -10,7 +10,6 @@ using System.Security.Cryptography;
 using System.Threading;
 using NUnit.Framework;
 using osu.Game.Beatmaps;
-using osu.Game.Beatmaps.Formats;
 using osu.Game.IO;
 using osu.Game.OsuSR;
 using osu.Game.Rulesets.Mods;
