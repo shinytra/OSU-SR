@@ -208,7 +208,7 @@ namespace osu.Game.Rulesets.Osu.Tests.OsuSR
         {
             // Three streams of a map, each spaced wider than the one before.
             var objects = new List<HitObject>();
-            var spacings = new[] { 20f, 50f, 80f };
+            float[] spacings = new[] { 20f, 50f, 80f };
 
             for (int i = 0; i < 3; i++)
                 objects.AddRange(stream(i * 60 * beat, 160, spacings[i]));

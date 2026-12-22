@@ -190,7 +190,7 @@ namespace osu.Game.Rulesets.Osu.Tests.OsuSR
         {
             // 1/2 jumps at 180 BPM, then at 90 BPM from the note at 20 beats: the gap up to that note is a 1/2 of the first tempo.
             const double beat = 60_000 / 180.0;
-            var gaps = Enumerable.Repeat(beat / 2, 40).Concat(Enumerable.Repeat(beat, 10)).ToArray();
+            double[] gaps = Enumerable.Repeat(beat / 2, 40).Concat(Enumerable.Repeat(beat, 10)).ToArray();
             var positions = zigzag(gaps.Length + 1, 4 * radius);
             var beatmap = createBeatmap(accumulate(gaps).Select((t, i) => (t, positions[i])), beat);
             beatmap.Beatmap.ControlPointInfo.Add(20 * beat, new TimingControlPoint { BeatLength = beat * 2 });

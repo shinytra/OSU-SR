@@ -1002,7 +1002,7 @@ namespace osu.Game.Rulesets.Osu.OsuSR
                     }
 
                     // From the line at or before the first object to the line at or after the last one.
-                    for (double line = origin + Math.Floor((from - origin) / step + 1e-6) * step;; line += step)
+                    for (double line = origin + Math.Floor((from - origin) / step + 1e-6) * step; ; line += step)
                     {
                         bool isLast = until >= end;
 
@@ -1233,7 +1233,8 @@ namespace osu.Game.Rulesets.Osu.OsuSR
                     // Low AR is chosen by how hard it is to read, not by how hard its notes are.
                     [Skillset.LowAr] = reading,
                     [Skillset.Reading] = reading,
-                }, notes, playableBeatmap) { NoteDifficulties = recorder.Overall };
+                }, notes, playableBeatmap)
+                { NoteDifficulties = recorder.Overall };
             }
         }
 
