@@ -83,6 +83,26 @@ namespace osu.Game.OsuSR.Screens
 
         public Skillset[] SelectedSkillsets => SkillsetEnabled.Where(p => p.Value.Value).Select(p => p.Key).ToArray();
 
+        /// <summary>
+        /// Minimum share (%) of a played part that is the skillset it is played for, for every note skillset; 0 keeps each skillset's own.
+        /// Applied when a part is picked (see <see cref="SkillsetCombinations.PlayedMinimumShare"/>): changing it doesn't analyse the library again.
+        /// </summary>
+        public readonly BindableDouble MinimumSkillsetShare = new BindableDouble { MinValue = 0, MaxValue = SkillsetCombinations.MAXIMUM_SHARE_SETTING * 100, Precision = 5 };
+
+        /// <summary>The same per note skillset (%), on top of <see cref="MinimumSkillsetShare"/>; 0 for none.</summary>
+        public readonly IReadOnlyDictionary<Skillset, BindableDouble> SkillsetMinimumShares = SkillsetCombinations.SHARE_SETTING_SKILLSETS.ToDictionary(
+            s => s, _ => new BindableDouble { MinValue = 0, MaxValue = SkillsetCombinations.MAXIMUM_SHARE_SETTING * 100, Precision = 5 });
+
+        /// <summary>The minimum share of every skillset with the current setting (see <see cref="SkillsetCombinations.PlayedMinimumShare"/>).</summary>
+        public IReadOnlyDictionary<Skillset, double> MinimumShares
+        {
+            get
+            {
+                var overrides = SkillsetMinimumShares.ToDictionary(p => p.Key, p => p.Value.Value / 100);
+                return Enum.GetValues<Skillset>().ToDictionary(s => s, s => SkillsetCombinations.PlayedMinimumShare(s, MinimumSkillsetShare.Value / 100, overrides));
+            }
+        }
+
         public readonly BindableDouble MinimumStars = new BindableDouble(4) { MinValue = 0, MaxValue = 12, Precision = 0.1 };
         public readonly BindableDouble MaximumStars = new BindableDouble(6) { MinValue = 0, MaxValue = 12, Precision = 0.1 };
 

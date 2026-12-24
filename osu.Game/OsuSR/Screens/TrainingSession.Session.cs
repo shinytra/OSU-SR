@@ -114,6 +114,7 @@ namespace osu.Game.OsuSR.Screens
             var history = playHistory.Snapshot();
             var wantedDuration = duration;
             var request = currentRequest;
+            finder.PlayedMinimumShares = SkillsetCombinations.RaisedShares(request.MinimumShares);
 
             return Task.Run(() =>
             {

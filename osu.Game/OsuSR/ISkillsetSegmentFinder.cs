@@ -74,6 +74,12 @@ namespace osu.Game.OsuSR
         Mod CreateSegmentMod(MapSegment segment);
 
         /// <summary>
+        /// The share of the played notes the player asks of a skillset, over its own (see <see cref="SkillsetCombinations.RaisedShares"/>), that a pre-drop and a post-drop keep
+        /// (see <see cref="ExtendSegment"/>). Not part of the index: it is applied when a part is picked and extended.
+        /// </summary>
+        IReadOnlyDictionary<Skillset, double> PlayedMinimumShares { get; set; }
+
+        /// <summary>
         /// Makes a segment longer for a series: adds the build-up before it (the pre-drop) and a little of what follows it (the post-drop),
         /// stopping at breaks, and snapping to bar lines.
         /// </summary>

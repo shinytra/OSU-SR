@@ -45,6 +45,7 @@ namespace osu.Game.OsuSR.Screens
             bool includeUnknown = IncludeUnknownStatus.Value;
             var wantedDuration = duration;
             var request = currentRequest with { Skillsets = skillsets };
+            seriesFinder.PlayedMinimumShares = SkillsetCombinations.RaisedShares(request.MinimumShares);
             bool infinite = versusGuest ? versusConfig!.Infinite : InfiniteMode.Value;
             int seriesLength = versusGuest ? versusConfig!.SeriesLength : SeriesLength.Value;
 
