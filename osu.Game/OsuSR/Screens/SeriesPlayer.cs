@@ -12,6 +12,7 @@ using osu.Framework.Audio.Track;
 using osu.Framework.Bindables;
 using osu.Framework.Extensions;
 using osu.Framework.Graphics;
+using osu.Framework.Input.Events;
 using osu.Framework.Logging;
 using osu.Framework.Screens;
 using osu.Game.Beatmaps;
@@ -27,6 +28,7 @@ using osu.Game.Scoring;
 using osu.Game.Screens.Play;
 using osu.Game.Screens.Play.Leaderboards;
 using osu.Game.Screens.Ranking;
+using osuTK.Input;
 
 namespace osu.Game.OsuSR.Screens
 {
@@ -182,12 +184,69 @@ namespace osu.Game.OsuSR.Screens
             if (!result.Type.AffectsAccuracy())
                 return;
 
-            var part = stats[partOf(result.HitObject.StartTime)];
+            int index = partOf(result.HitObject.StartTime);
+            var part = stats[index];
+
+            // A skipped part is not part of the results, but the score it gained must not be counted for the next one.
+            if (skippedParts.Contains(index))
+            {
+                part.ScoreAtEnd = ScoreProcessor.TotalScore.Value;
+                return;
+            }
+
             part.Numeric += ScoreProcessor.GetBaseScoreForResult(result.Type);
             part.Maximum += ScoreProcessor.GetBaseScoreForResult(result.Judgement.MaxResult);
             part.Combo = Math.Max(part.Combo, ScoreProcessor.Combo.Value);
             part.ScoreAtEnd = ScoreProcessor.TotalScore.Value;
         }
+
+        /// <summary>Parts the player skipped with F7 (their results are dropped).</summary>
+        private readonly HashSet<int> skippedParts = new HashSet<int>();
+
+        // Keys reach a screen that isn't focused only if it asks for them.
+        public override bool HandleNonPositionalInput => true;
+
+        protected override bool OnKeyDown(KeyDownEvent e)
+        {
+            if (!e.Repeat && e.Key == Key.F7 && SkipCurrentPart())
+                return true;
+
+            return base.OnKeyDown(e);
+        }
+
+        /// <summary>
+        /// F7: drops what is left of the part being played and goes on at the start of the next one (its music included, from its own lead-in).
+        /// The objects skipped over are never made, so they are not misses; the part is left out of the results. Not possible in a versus (both players play the same parts),
+        /// when the next part is not ready yet, or once the next part's music has started.
+        /// </summary>
+        /// <returns>Whether the part was skipped.</returns>
+        public bool SkipCurrentPart()
+        {
+            if (!started || finishing || versus != null)
+                return false;
+
+            double time = GameplayClockContainer.CurrentTime;
+            int index = SeriesTimeline.PartAt(slots, time);
+
+            if (index + 1 >= slots.Count)
+                return false;
+
+            double target = slots[index + 1].MusicStart;
+
+            if (time >= target - skip_minimum_gain)
+                return false;
+
+            skippedParts.Add(index);
+            stats[index].Numeric = 0;
+            stats[index].Maximum = 0;
+            stats[index].Combo = 0;
+
+            GameplayClockContainer.Seek(target);
+            return true;
+        }
+
+        /// <summary>Skipping is only worth it (and safe) if it gains at least this much (ms).</summary>
+        private const double skip_minimum_gain = 500;
 
         private int partOf(double time)
         {
@@ -532,7 +591,12 @@ namespace osu.Game.OsuSR.Screens
                 var part = stats[i];
 
                 if (part.Maximum <= 0)
+                {
+                    if (skippedParts.Contains(i))
+                        previousScore = Math.Max(previousScore, part.ScoreAtEnd);
+
                     continue;
+                }
 
                 long score = Math.Max(0, Math.Max(part.ScoreAtEnd, previousScore) - previousScore);
                 previousScore = Math.Max(part.ScoreAtEnd, previousScore);
