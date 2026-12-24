@@ -222,6 +222,11 @@ namespace osu.Game.Rulesets.Osu.OsuSR
         /// <summary>Share of the played notes (with pre-drop and post-drop) that a note skillset keeps, see <see cref="SkillsetCombinations.PLAYED_MIN_SHARE"/>.</summary>
         public double PlayedMinimumShare { get; init; } = SkillsetCombinations.PLAYED_MIN_SHARE;
 
+        /// <summary>
+        /// OSU SR: what the player asks of a skillset over its own minimum share: the played range keeps at least that share of the skillset (or what the part has, if it has less).
+        /// </summary>
+        public IReadOnlyDictionary<Skillset, double> PlayedMinimumShares { get; set; } = new Dictionary<Skillset, double>();
+
         /// <summary>A gap between two objects at least this long (ms) is a break: a pre-drop or post-drop doesn't run through it.</summary>
         public const double BREAK_GAP = 3_000;
 
@@ -244,7 +249,8 @@ namespace osu.Game.Rulesets.Osu.OsuSR
             // it must not get less pure than it is.
             double current = own.Purity(first, last);
             double floor = Math.Min(segment.Long ? longMinimumPurity : minimumPurityFor(segment.Skillset), current);
-            double minimumPurity = SectionFit.PlayedMinimumShare(segment, current, floor, ExtensionMaxMarginLoss, ExtensionMaxPurityLoss, PlayedMinimumShare);
+            double minimumPurity = SectionFit.PlayedMinimumShare(segment, current, floor, ExtensionMaxMarginLoss, ExtensionMaxPurityLoss,
+                Math.Max(PlayedMinimumShare, PlayedMinimumShares.GetValueOrDefault(segment.Skillset))); // OSU SR: the player's setting
 
             // OSU SR: nor may what is added be so much harder than the part that the skillset is no longer what is hard in it.
             double minimumWeighted = segment.Mixed ? 0 : Math.Min(floor, own.WeightedShare(first, last));

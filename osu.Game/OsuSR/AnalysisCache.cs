@@ -44,7 +44,7 @@ namespace osu.Game.OsuSR
         /// The ratings go with it (they are of the notes of a pattern).
         /// </summary>
         /// <remarks>2: more alt (moderate snaps at alt speed, runs of 5 notes, the first note of a run).</remarks>
-        public const int PROFILE_VERSION = 2;
+        public const int PROFILE_VERSION = 3;
 
         /// <summary>
         /// Changes when the same section of the same map would get other raw stars: the section difficulty calculator, how long it goes on for,

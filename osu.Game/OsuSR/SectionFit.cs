@@ -16,8 +16,10 @@ namespace osu.Game.OsuSR
     /// <param name="MinimumStars">The easiest a section can be.</param>
     /// <param name="MaximumStars">The hardest a section can be.</param>
     /// <param name="Duration">How long a section can be (null: any length).</param>
+    /// <param name="MinimumShares">The share of its notes a skillset must have for a section to be played for it (see <see cref="SkillsetCombinations.PlayedMinimumShare"/>);
+    /// null or a skillset that isn't there: its own. Only in the alternate mode (a combo has <see cref="SkillsetCombinations.COMBO_MIN_SHARE"/>).</param>
     public record SectionRequest(IReadOnlyList<Skillset> Skillsets, SkillsetMixMode Mode, bool LongStreams, double MinimumStars = 0, double MaximumStars = double.PositiveInfinity,
-                                 SegmentDuration? Duration = null)
+                                 SegmentDuration? Duration = null, IReadOnlyDictionary<Skillset, double>? MinimumShares = null)
     {
         /// <summary>Whether each section has to hold every ticked skillset. (With a single one there is nothing to combine: it is played alone, whatever the mode.)</summary>
         public bool IsCombo => Mode == SkillsetMixMode.Combo && Skillsets.Count > 1;
@@ -125,7 +127,7 @@ namespace osu.Game.OsuSR
         /// <summary>Whether a section can be played for what the player asks: its skillsets, then its stars, the long streams option and its length.</summary>
         public static SectionFit Of(MapSegment section, SectionRequest request)
         {
-            var fit = (request.IsCombo ? Combo(section, request.Skillsets) : Alternate(section, request.Skillsets)) with { Request = request };
+            var fit = (request.IsCombo ? Combo(section, request.Skillsets) : Alternate(section, request.Skillsets, request.MinimumShares)) with { Request = request };
 
             if (fit.Played is not MapSegment played)
                 return fit;
@@ -164,7 +166,11 @@ namespace osu.Game.OsuSR
         /// </list>
         /// Mixed sections are for combos only.
         /// </summary>
-        public static SectionFit Alternate(MapSegment section, IReadOnlyCollection<Skillset> ticked)
+        /// <remarks>
+        /// OSU SR: <paramref name="minimumShares"/> is what the player asks of a skillset (<see cref="SectionRequest.MinimumShares"/>): when it is more than the skillset's own minimum share,
+        /// it holds for the section found for the skillset too (the index only has its own).
+        /// </remarks>
+        public static SectionFit Alternate(MapSegment section, IReadOnlyCollection<Skillset> ticked, IReadOnlyDictionary<Skillset, double>? minimumShares = null)
         {
             if (section.Mixed)
                 return refusal(section, SectionFitReason.ComboOnly);
@@ -202,9 +208,17 @@ namespace osu.Game.OsuSR
                     continue;
                 }
 
-                if (skillset != section.Skillset && share < SkillsetCombinations.MinimumShare(skillset))
+                double minimum = SkillsetCombinations.MinimumShare(skillset);
+                // (Sections made or changed by the player have no shares: the skillset is the player's choice.)
+                double asked = section.Shares.ContainsKey(skillset) ? minimumShares?.GetValueOrDefault(skillset) ?? 0 : 0;
+
+                // (A section found for the skillset already has its own minimum, with the player's adjustments: only what the player raised is checked.
+                // Shares are rounded to 4 decimals in the index.)
+                bool tooLow = asked > minimum ? share < asked - 1e-4 : skillset != section.Skillset && share < minimum;
+
+                if (tooLow)
                 {
-                    closest ??= refusal(section, SectionFitReason.ShareTooLow, skillset, share, SkillsetCombinations.MinimumShare(skillset));
+                    closest ??= refusal(section, SectionFitReason.ShareTooLow, skillset, share, Math.Max(minimum, asked));
                     continue;
                 }
 

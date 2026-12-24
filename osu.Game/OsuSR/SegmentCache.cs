@@ -35,7 +35,9 @@ namespace osu.Game.OsuSR
         /// 14: more alt; at most <see cref="SkillsetCombinations.MAX_SECTIONS_PER_MAP"/> different sections per map, chosen among those of every skillset.
         /// 15: alt sections from 6 s (SkillsetSegmentFinder.ALT_MINIMUM_LENGTH).
         /// </remarks>
-        public const int VERSION = 15;
+        /// 16: tech and reading need 40 % of the part (they were 25 % and 30 %: parts that were mostly jumps came out as tech or reading).
+        /// 17: at alt speed only very wide moves are jumps (PatternClassifier.ALT_JUMP_DISTANCE), the others are alt.
+        public const int VERSION = 17;
 
         private const string directory = "osu-sr";
         private const string cache_file = "segment-cache.json";
@@ -46,14 +48,39 @@ namespace osu.Game.OsuSR
         private readonly string signature;
 
         /// <param name="storage">Where the cache file is kept.</param>
+        /// <param name="shareWithinRun">Whether every cache of this data folder made with it shares one state while the game runs (the game); tests read the file instead.</param>
         /// <param name="signature">Identifies the skillset weights in force (<see cref="SkillsetWeights.Signature"/>): other weights give other results.</param>
-        public SegmentCache(Storage storage, string signature = "")
+        public SegmentCache(Storage storage, string signature = "", bool shareWithinRun = false)
         {
             this.signature = signature;
             this.storage = storage.GetStorageForDirectory(directory);
-            state = new State { Overrides = new SegmentOverrides(storage) };
-            load();
+
+            // OSU SR: one state per data folder for the whole run. Leaving the training screen and coming back used to read the file again, and lost what the index
+            // had found since the last save (and what the previous screen was still saving).
+            if (!shareWithinRun)
+            {
+                state = new State { Overrides = new SegmentOverrides(storage) };
+                load();
+                return;
+            }
+
+            lock (shared_lock)
+            {
+                string path = this.storage.GetFullPath(string.Empty);
+
+                if (shared_states.TryGetValue(path, out var existing))
+                    state = existing;
+                else
+                {
+                    state = new State { Overrides = new SegmentOverrides(storage) };
+                    load();
+                    shared_states[path] = state;
+                }
+            }
         }
+
+        private static readonly object shared_lock = new object();
+        private static readonly Dictionary<string, State> shared_states = new Dictionary<string, State>();
 
         private SegmentCache(SegmentCache other, string signature)
         {

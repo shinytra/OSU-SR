@@ -2,6 +2,7 @@
 // See the LICENCE file in the repository root for full licence text.
 
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -38,7 +39,7 @@ namespace osu.Game.OsuSR.Screens
             var weights = SkillsetWeights.Load(storage);
             finder.Weights = weights;
             weightsSignature = weights.Signature;
-            baseCache = new SegmentCache(storage);
+            baseCache = new SegmentCache(storage, shareWithinRun: true);
             finder.Cache = new AnalysisCache(storage);
             // The setup of the last session (skillsets, range, mods, series options) is restored, and kept whenever something changes.
             settings = SessionSettings.Load(storage, versusScreen ? SessionSettings.VERSUS_FILE : SessionSettings.DEFAULT_FILE);
@@ -56,6 +57,11 @@ namespace osu.Game.OsuSR.Screens
             SeriesLength.Value = settings.SeriesLength;
             MixMode.Value = settings.MixMode;
             LongStreams.Value = settings.LongStreams;
+            MinimumSkillsetShare.Value = settings.MinimumSkillsetShare * 100;
+
+            foreach (var (skillset, share) in SkillsetMinimumShares)
+                share.Value = settings.SkillsetMinimumShares.GetValueOrDefault(skillset.ToString()) * 100;
+
             VersusEnabled.Value = versusScreen;
             VersusSendMissingMaps.Value = settings.VersusSendMissingMaps;
             VersusModeSetting.Value = settings.VersusMode;
@@ -201,6 +207,25 @@ namespace osu.Game.OsuSR.Screens
                                             {
                                                 LabelText = "Streams : passages longs (endurance, 20-30 s)",
                                                 Current = LongStreams,
+                                            },
+                                            section("Pureté", "part du skillset choisi dans ce qui est joué", colours, collapsible: true),
+                                            new SettingsSlider<double>
+                                            {
+                                                LabelText = "Part minimum du skillset choisi, en % (0 = seuils par défaut)",
+                                                Current = MinimumSkillsetShare,
+                                                KeyboardStep = 5,
+                                            },
+                                            new FillFlowContainer
+                                            {
+                                                RelativeSizeAxes = Axes.X,
+                                                AutoSizeAxes = Axes.Y,
+                                                Direction = FillDirection.Vertical,
+                                                ChildrenEnumerable = SkillsetMinimumShares.Select(p => new SettingsSlider<double>
+                                                {
+                                                    LabelText = $"{p.Key.GetDescription()} : part minimum en % (0 = défaut, {SkillsetCombinations.MinimumShare(p.Key):P0})",
+                                                    Current = p.Value,
+                                                    KeyboardStep = 5,
+                                                }),
                                             },
                                             section("Mods", null, colours, collapsible: true),
                                             modsButton = new RoundedButton
@@ -400,6 +425,12 @@ namespace osu.Game.OsuSR.Screens
                                                 Text = "Index des maps (voir et corriger les sections)",
                                                 Action = () => this.Push(new MapIndexScreen(segmentCache, finder, IncludeUnknownStatus.Value, currentRequest)),
                                             },
+                                            new RoundedButton
+                                            {
+                                                RelativeSizeAxes = Axes.X,
+                                                Text = "Copier l'historique des passages joués (50 derniers)",
+                                                Action = () => clipboard.SetText(string.Join(Environment.NewLine, PlayedLog.Read(storage, 50))),
+                                            },
                                         }
                                     },
                                 }
@@ -455,6 +486,12 @@ namespace osu.Game.OsuSR.Screens
             LongStreams.BindValueChanged(_ => refreshMapCounts());
             MixMode.BindValueChanged(_ => refreshMapCounts());
             IncludeUnknownStatus.BindValueChanged(_ => refreshMapCounts());
+
+            foreach (var share in SkillsetMinimumShares.Values.Prepend(MinimumSkillsetShare))
+            {
+                share.BindValueChanged(_ => refreshMapCounts());
+                share.BindValueChanged(_ => saveSettings());
+            }
 
             foreach (var enabled in SkillsetEnabled.Values)
                 enabled.BindValueChanged(_ => refreshMapCounts());
@@ -633,6 +670,8 @@ namespace osu.Game.OsuSR.Screens
             settings.SeriesLength = SeriesLength.Value;
             settings.MixMode = MixMode.Value;
             settings.LongStreams = LongStreams.Value;
+            settings.MinimumSkillsetShare = MinimumSkillsetShare.Value / 100;
+            settings.SkillsetMinimumShares = SkillsetMinimumShares.Where(p => p.Value.Value > 0).ToDictionary(p => p.Key.ToString(), p => p.Value.Value / 100);
             settings.VersusEnabled = VersusEnabled.Value;
             settings.VersusSendMissingMaps = VersusSendMissingMaps.Value;
             settings.VersusMode = VersusModeSetting.Value;
@@ -681,6 +720,7 @@ namespace osu.Game.OsuSR.Screens
                 var selected = SelectedSkillsets;
                 var mix = MixMode.Value;
                 bool longStreams = LongStreams.Value;
+                var shares = MinimumShares;
                 bool includeUnknown = IncludeUnknownStatus.Value;
                 var wantedDuration = duration;
 
@@ -709,8 +749,8 @@ namespace osu.Game.OsuSR.Screens
                             return (maps, parts);
                         }
 
-                        var perSkillset = SkillsetEnabled.Keys.Select(s => (Skillset: s, Count: count(new SectionRequest(new[] { s }, SkillsetMixMode.Alternate, longStreams, min, max, wantedDuration)))).ToList();
-                        (int Maps, int Parts)? selection = selected.Length >= 2 ? count(new SectionRequest(selected, mix, longStreams, min, max, wantedDuration)) : null;
+                        var perSkillset = SkillsetEnabled.Keys.Select(s => (Skillset: s, Count: count(new SectionRequest(new[] { s }, SkillsetMixMode.Alternate, longStreams, min, max, wantedDuration, shares)))).ToList();
+                        (int Maps, int Parts)? selection = selected.Length >= 2 ? count(new SectionRequest(selected, mix, longStreams, min, max, wantedDuration, shares)) : null;
 
                         string text = $"Maps jouables ({min:N1}-{max:N1}★, déjà analysées) : " + string.Join(" · ", perSkillset.Select(p => $"{p.Skillset.GetDescription()} {p.Count.Maps}"));
 
@@ -746,7 +786,7 @@ namespace osu.Game.OsuSR.Screens
         }
 
         /// <summary>What the player asks for now.</summary>
-        private SectionRequest currentRequest => new SectionRequest(SelectedSkillsets, MixMode.Value, LongStreams.Value, MinimumStars.Value, MaximumStars.Value, duration);
+        private SectionRequest currentRequest => new SectionRequest(SelectedSkillsets, MixMode.Value, LongStreams.Value, MinimumStars.Value, MaximumStars.Value, duration, MinimumShares);
 
         private void updateSkillsets()
         {

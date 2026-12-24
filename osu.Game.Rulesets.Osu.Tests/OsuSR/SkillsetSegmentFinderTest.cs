@@ -416,12 +416,12 @@ namespace osu.Game.Rulesets.Osu.Tests.OsuSR
         }
 
         [Test]
-        public void TestWideFlowAtAltSpeedIsJumps()
+        public void TestWideFlowAtAltSpeedIsAltButVeryWideIsJumps()
         {
             const double beat_230 = 60_000 / 230.0;
             var objects = new List<HitObject>();
 
-            // Going round a very big circle at 130 ms: flowing, but 4 radii per move, which aim decides (fast 1/2 jumps of a jump map with DT).
+            // Going round a very big circle at 130 ms: flowing, 4 radii per move: wide, but alt (only very large gaps are jumps at that speed).
             for (int i = 0; i < 40; i++)
             {
                 double a = i * Math.PI / 4;
@@ -430,9 +430,17 @@ namespace osu.Game.Rulesets.Osu.Tests.OsuSR
 
             var notes = finder.Analyse(createBeatmap(objects, beatLength: beat_230)).Notes;
 
-            Assert.That(notes.Skip(2).All(n => n.AngleDegrees >= PatternClassifier.FLOW_ANGLE && n.DistanceRadii >= PatternClassifier.ALT_MAX_DISTANCE));
-            Assert.That(notes.Count(n => n.Pattern.HasFlag(NotePattern.Jump)), Is.GreaterThan(notes.Count * 0.9));
-            Assert.That(notes.Any(n => n.Pattern.HasFlag(NotePattern.Alt)), Is.False);
+            Assert.That(notes.Skip(2).All(n => n.AngleDegrees >= PatternClassifier.FLOW_ANGLE && n.DistanceRadii >= PatternClassifier.ALT_MAX_DISTANCE && n.DistanceRadii < PatternClassifier.ALT_JUMP_DISTANCE));
+            Assert.That(notes.Count(n => n.Pattern.HasFlag(NotePattern.Alt)), Is.GreaterThan(notes.Count * 0.9));
+            Assert.That(notes.Any(n => n.Pattern.HasFlag(NotePattern.Jump)), Is.False);
+
+            // From corner to corner of the playfield instead (9 radii or more per move): jumps.
+            var far = Enumerable.Range(0, 40).Select(i => (HitObject)circle(i * beat_230 / 2, i % 2 == 0 ? new Vector2(40, 40) : new Vector2(470, 340))).ToList();
+            var farNotes = finder.Analyse(createBeatmap(far, beatLength: beat_230)).Notes;
+
+            Assert.That(farNotes.Skip(2).All(n => n.DistanceRadii >= PatternClassifier.ALT_JUMP_DISTANCE));
+            Assert.That(farNotes.Count(n => n.Pattern.HasFlag(NotePattern.Jump)), Is.GreaterThan(farNotes.Count * 0.9));
+            Assert.That(farNotes.Any(n => n.Pattern.HasFlag(NotePattern.Alt)), Is.False);
         }
 
         [Test]
@@ -739,7 +747,10 @@ namespace osu.Game.Rulesets.Osu.Tests.OsuSR
         {
             // A 6.4★ map: its tech parts used to be rated from their tech notes alone (about 3★, the jumps parts 5.3★).
             var beatmap = GetBeatmap("2593923");
-            var refined = finder.FindRefinedSegments(beatmap, new[] { Skillset.Tech, Skillset.Jumps }, 3);
+
+            // (This is about how tech parts are rated, so the tech floor is the old, lower one: this map's tech notes are about a third of its parts.)
+            var lenient = new SkillsetSegmentFinder { Tuning = FinderTuning.Parse("tech.floor=0.25") };
+            var refined = lenient.FindRefinedSegments(beatmap, new[] { Skillset.Tech, Skillset.Jumps }, 3);
             var tech = refined[Skillset.Tech];
 
             Assert.That(tech, Is.Not.Empty);
@@ -748,8 +759,8 @@ namespace osu.Game.Rulesets.Osu.Tests.OsuSR
             {
                 TestContext.Out.WriteLine($"{segment}: {string.Join(", ", segment.LabelStars!.Select(p => $"{p.Key} {p.Value:N2}"))}");
 
-                Assert.That(segment.StarRating, Is.EqualTo(finder.CalculateStarRating(beatmap, segment)).Within(1e-9));
-                Assert.That(finder.Weights.AdjustedStars(segment), Is.EqualTo(segment.StarRating * finder.Weights[Skillset.Tech]).Within(1e-9));
+                Assert.That(segment.StarRating, Is.EqualTo(lenient.CalculateStarRating(beatmap, segment)).Within(1e-9));
+                Assert.That(lenient.Weights.AdjustedStars(segment), Is.EqualTo(segment.StarRating * lenient.Weights[Skillset.Tech]).Within(1e-9));
                 Assert.That(SkillsetCombinations.PlayableAs(segment, new[] { Skillset.Tech }), segment.Mixed ? Is.Null : Is.EqualTo(Skillset.Tech));
 
                 // Tech notes rated with the move into each of them are rated as part of this map, not as a much easier map of scattered notes.
@@ -1131,6 +1142,10 @@ namespace osu.Game.Rulesets.Osu.Tests.OsuSR
             var majority = new SkillsetSegmentFinder { MinimumPurity = 0, ExtensionMaxPurityLoss = 1, ExtensionMaxMarginLoss = 1 }.ExtendSegment(beatmap, hard, 12_000, 5_000);
             Assert.That(majority.ObjectCount, Is.GreaterThan(extended.ObjectCount));
             Assert.That(majority.Purity, Is.GreaterThanOrEqualTo(SkillsetCombinations.PLAYED_MIN_SHARE));
+
+            // The share the player asks for in the session setup holds over the extended part too.
+            var asked = new SkillsetSegmentFinder { PlayedMinimumShares = new Dictionary<Skillset, double> { [Skillset.Streams] = 0.95 } }.ExtendSegment(beatmap, hard, 12_000, 5_000);
+            Assert.That(asked.Purity, Is.GreaterThanOrEqualTo(0.95));
 
             // (It used to go down to the minimum purity of streams: 0.65.)
             Assert.That(finder.ExtensionMaxPurityLoss, Is.EqualTo(0.1));

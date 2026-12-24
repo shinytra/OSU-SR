@@ -1,6 +1,7 @@
 // Copyright (c) ppy Pty Ltd <contact@ppy.sh>. Licensed under the MIT Licence.
 // See the LICENCE file in the repository root for full licence text.
 
+using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Linq;
@@ -102,14 +103,43 @@ namespace osu.Game.OsuSR
             Skillset.Alt => 0.55,
             Skillset.FingerControl => 0.35,
             // Tech and sliders are a few special notes among regular ones.
-            // OSU SR: tech at a quarter of the notes (as many as a label needs): structure is spread over a part, and a tech part is rated as a whole.
-            Skillset.Tech => 0.25,
+            // OSU SR: tech and reading at 40 % of the notes: at a quarter, parts that were mostly jumps came out as tech (on 400 maps, the 10 weakest were all 42-95 % jumps).
+            Skillset.Tech => 0.4,
             Skillset.Sliders => 0.25,
             // Low AR is all the notes of a low AR map but its streams and sparse bits: half of a part is enough, the hardest to read wins.
             Skillset.LowAr => 0.5,
-            Skillset.Reading => 0.3,
+            Skillset.Reading => 0.4,
             _ => 1,
         };
+
+        /// <summary>
+        /// The skillsets whose minimum share the player can raise in the session setup (<see cref="PlayedMinimumShare"/>): the note skillsets.
+        /// Tech, low AR and reading are properties of a whole part whose notes are other skillsets' notes: a share of them means little.
+        /// </summary>
+        public static readonly IReadOnlyList<Skillset> SHARE_SETTING_SKILLSETS = LABEL_SKILLSETS.Except(PROPERTY_SKILLSETS).ToArray();
+
+        /// <summary>Highest minimum share the player can ask for.</summary>
+        public const double MAXIMUM_SHARE_SETTING = 0.9;
+
+        /// <summary>
+        /// The share of the notes a skillset must have for a part to be played for it, with the player's setting:
+        /// the highest of its own minimum share (<see cref="MinimumShare"/>), the global setting and its own setting (0 for none), up to <see cref="MAXIMUM_SHARE_SETTING"/>.
+        /// The setting can only raise it: parts under the minimum share aren't in the index, and asking for less would need to analyse the whole library again.
+        /// It doesn't change the index, so changing it needs no analysis. The property skillsets keep their own.
+        /// </summary>
+        public static double PlayedMinimumShare(Skillset skillset, double global, IReadOnlyDictionary<Skillset, double>? overrides)
+        {
+            double share = MinimumShare(skillset);
+
+            if (!SHARE_SETTING_SKILLSETS.Contains(skillset))
+                return share;
+
+            return Math.Min(MAXIMUM_SHARE_SETTING, Math.Max(share, Math.Max(global, overrides?.GetValueOrDefault(skillset) ?? 0)));
+        }
+
+        /// <summary>The skillsets whose share the player raised over their own (see <see cref="PlayedMinimumShare"/>), with it: what a pre-drop and a post-drop must keep too.</summary>
+        public static IReadOnlyDictionary<Skillset, double> RaisedShares(IReadOnlyDictionary<Skillset, double>? minimumShares)
+            => minimumShares?.Where(p => p.Value > MinimumShare(p.Key)).ToDictionary(p => p.Key, p => p.Value) ?? new Dictionary<Skillset, double>();
 
         /// <summary>
         /// Highest share of a part's notes that may be jumps for the part to be played for alt (whatever it was found for): alt is tapping, not aim.
