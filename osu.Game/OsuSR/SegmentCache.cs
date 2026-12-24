@@ -35,7 +35,8 @@ namespace osu.Game.OsuSR
         /// 14: more alt; at most <see cref="SkillsetCombinations.MAX_SECTIONS_PER_MAP"/> different sections per map, chosen among those of every skillset.
         /// 15: alt sections from 6 s (SkillsetSegmentFinder.ALT_MINIMUM_LENGTH).
         /// </remarks>
-        public const int VERSION = 15;
+        /// 16: tech and reading need 40 % of the part (they were 25 % and 30 %: parts that were mostly jumps came out as tech or reading).
+        public const int VERSION = 16;
 
         private const string directory = "osu-sr";
         private const string cache_file = "segment-cache.json";
