@@ -3,7 +3,9 @@
 
 using System;
 using osu.Framework.Allocation;
+using osu.Framework.Input.Events;
 using osu.Framework.Screens;
+using osuTK.Input;
 using osu.Game.Scoring;
 using osu.Game.Screens.Play;
 using osu.Game.Screens.Play.Leaderboards;
@@ -37,6 +39,9 @@ namespace osu.Game.OsuSR.Screens
         /// </summary>
         public SegmentResult? Result { get; private set; }
 
+        /// <summary>How the player was left early on request (<see cref="SegmentExit.None"/> when it ended on its own or was quit).</summary>
+        public SegmentExit Requested { get; private set; }
+
         /// <summary>Current time of the gameplay clock (ms).</summary>
         public double CurrentGameplayTime => GameplayClockContainer.CurrentTime;
 
@@ -65,6 +70,33 @@ namespace osu.Game.OsuSR.Screens
             });
         }
 
+        // Keys reach a screen that isn't focused only if it asks for them.
+        public override bool HandleNonPositionalInput => true;
+
+        protected override bool OnKeyDown(KeyDownEvent e)
+        {
+            if (!e.Repeat && this.IsCurrentScreen() && Result == null)
+            {
+                switch (e.Key)
+                {
+                    case Key.F4:
+                        return request(SegmentExit.Retry);
+
+                    case Key.F7:
+                        return request(SegmentExit.Skip);
+                }
+            }
+
+            return base.OnKeyDown(e);
+        }
+
+        private bool request(SegmentExit exit)
+        {
+            Requested = exit;
+            this.Exit();
+            return true;
+        }
+
         protected override void StartGameplay()
         {
             // Start at the segment (with its lead-in) instead of the beginning of the map.
@@ -83,6 +115,18 @@ namespace osu.Game.OsuSR.Screens
             Result = new SegmentResult(Segment, ScoreProcessor.Accuracy.Value, ScoreProcessor.HighestCombo.Value, ScoreProcessor.TotalScore.Value);
             this.Exit();
         }
+    }
+
+    /// <summary>What the player asked for when leaving a segment before its end.</summary>
+    public enum SegmentExit
+    {
+        None,
+
+        /// <summary>F4: play this same section again.</summary>
+        Retry,
+
+        /// <summary>F7: drop this section (not counted in the results) and go to the next.</summary>
+        Skip,
     }
 
     public record SegmentResult(MapSegment Segment, double Accuracy, int MaxCombo, long TotalScore);

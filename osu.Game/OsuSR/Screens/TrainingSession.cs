@@ -237,6 +237,8 @@ namespace osu.Game.OsuSR.Screens
 
         private CancellationTokenSource? preparationCancellation;
         private SegmentPlayer? currentPlayer;
+        private WorkingBeatmap? currentWorking;
+        private MapSegment? currentSegment;
 
         /// <summary>Skillsets of the segments started so far this session, oldest first (the one playing included).</summary>
         private readonly List<Skillset> startedSkillsets = new List<Skillset>();
@@ -324,6 +326,16 @@ namespace osu.Game.OsuSR.Screens
 
             if (!running || player == null)
                 return;
+
+            if (player.Result == null && player.Requested != SegmentExit.None && currentWorking != null && currentSegment != null)
+            {
+                if (player.Requested == SegmentExit.Retry)
+                    startSegment(currentWorking, currentSegment, true);
+                else
+                    prepareNextSegment();
+
+                return;
+            }
 
             if (player.Result == null)
             {
