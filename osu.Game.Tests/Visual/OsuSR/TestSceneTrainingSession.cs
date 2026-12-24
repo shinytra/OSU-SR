@@ -95,7 +95,6 @@ namespace osu.Game.Tests.Visual.OsuSR
 
             SegmentPlayer first = null!;
             SegmentPlayer second = null!;
-            SegmentPlayer third = null!;
 
             AddUntilStep("wait for segment player", () => (first = (Game.ScreenStack.CurrentScreen as SegmentPlayer)!) != null && first.CurrentGameplayTime > first.Segment.StartTime);
 
@@ -107,7 +106,7 @@ namespace osu.Game.Tests.Visual.OsuSR
 
             AddUntilStep("replayed player is running", () => second.CurrentGameplayTime > second.Segment.StartTime);
             AddStep("press F7", () => InputManager.Key(Key.F7));
-            AddUntilStep("another player", () => (third = (Game.ScreenStack.CurrentScreen as SegmentPlayer)!) != null && third != second);
+            AddUntilStep("another player", () => Game.ScreenStack.CurrentScreen is SegmentPlayer next && next != second);
             AddAssert("skipped part not recorded", () => session.Results, () => Is.Empty);
 
             AddStep("quit segment", () => Game.ScreenStack.CurrentScreen.Exit());
