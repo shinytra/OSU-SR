@@ -45,6 +45,7 @@ namespace osu.Game.OsuSR.Screens
             bool includeUnknown = IncludeUnknownStatus.Value;
             var wantedDuration = duration;
             var request = currentRequest with { Skillsets = skillsets };
+            seriesFinder.PlayedMinimumShares = SkillsetCombinations.RaisedShares(request.MinimumShares);
             bool infinite = versusGuest ? versusConfig!.Infinite : InfiniteMode.Value;
             int seriesLength = versusGuest ? versusConfig!.SeriesLength : SeriesLength.Value;
 
@@ -181,6 +182,7 @@ namespace osu.Game.OsuSR.Screens
 
                 // Not the same section again, nor the same map for a while (the same logic as single parts, see PlayHistory).
                 history.Add(segment.BeatmapID!.Value, segment);
+                PlayedLog.Add(storage, working.BeatmapInfo, segment, null);
 
                 bpm = working.BeatmapInfo.BPM;
 

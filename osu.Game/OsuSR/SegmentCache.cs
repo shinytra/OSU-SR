@@ -46,14 +46,39 @@ namespace osu.Game.OsuSR
         private readonly string signature;
 
         /// <param name="storage">Where the cache file is kept.</param>
+        /// <param name="shareWithinRun">Whether every cache of this data folder made with it shares one state while the game runs (the game); tests read the file instead.</param>
         /// <param name="signature">Identifies the skillset weights in force (<see cref="SkillsetWeights.Signature"/>): other weights give other results.</param>
-        public SegmentCache(Storage storage, string signature = "")
+        public SegmentCache(Storage storage, string signature = "", bool shareWithinRun = false)
         {
             this.signature = signature;
             this.storage = storage.GetStorageForDirectory(directory);
-            state = new State { Overrides = new SegmentOverrides(storage) };
-            load();
+
+            // OSU SR: one state per data folder for the whole run. Leaving the training screen and coming back used to read the file again, and lost what the index
+            // had found since the last save (and what the previous screen was still saving).
+            if (!shareWithinRun)
+            {
+                state = new State { Overrides = new SegmentOverrides(storage) };
+                load();
+                return;
+            }
+
+            lock (shared_lock)
+            {
+                string path = this.storage.GetFullPath(string.Empty);
+
+                if (shared_states.TryGetValue(path, out var existing))
+                    state = existing;
+                else
+                {
+                    state = new State { Overrides = new SegmentOverrides(storage) };
+                    load();
+                    shared_states[path] = state;
+                }
+            }
         }
+
+        private static readonly object shared_lock = new object();
+        private static readonly Dictionary<string, State> shared_states = new Dictionary<string, State>();
 
         private SegmentCache(SegmentCache other, string signature)
         {

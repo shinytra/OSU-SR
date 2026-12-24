@@ -330,6 +330,40 @@ namespace osu.Game.Tests.NonVisual.OsuSR
         }
 
         [Test]
+        public void TestPlayedMinimumShareCanOnlyRaiseTheIndexFloor()
+        {
+            // No setting: each skillset's own.
+            foreach (var skillset in System.Enum.GetValues<Skillset>())
+                Assert.That(SkillsetCombinations.PlayedMinimumShare(skillset, 0, null), Is.EqualTo(SkillsetCombinations.MinimumShare(skillset)), skillset.ToString());
+
+            // Lower than a skillset's own: its own (the index has nothing under it).
+            Assert.That(SkillsetCombinations.PlayedMinimumShare(Skillset.Streams, 0.5, null), Is.EqualTo(SkillsetCombinations.MinimumShare(Skillset.Streams)));
+            Assert.That(SkillsetCombinations.PlayedMinimumShare(Skillset.FingerControl, 0.5, null), Is.EqualTo(0.5));
+
+            // The higher of the global and the skillset's own setting, up to the maximum.
+            var overrides = new Dictionary<Skillset, double> { [Skillset.Bursts] = 0.8 };
+            Assert.That(SkillsetCombinations.PlayedMinimumShare(Skillset.Bursts, 0.7, overrides), Is.EqualTo(0.8));
+            Assert.That(SkillsetCombinations.PlayedMinimumShare(Skillset.Jumps, 0.7, overrides), Is.EqualTo(0.7));
+            Assert.That(SkillsetCombinations.PlayedMinimumShare(Skillset.Jumps, 1, overrides), Is.EqualTo(SkillsetCombinations.MAXIMUM_SHARE_SETTING));
+
+            // Property skillsets keep their own.
+            Assert.That(SkillsetCombinations.PlayedMinimumShare(Skillset.Tech, 0.8, null), Is.EqualTo(SkillsetCombinations.MinimumShare(Skillset.Tech)));
+        }
+
+        [Test]
+        public void TestRaisedSharesAreOnlyThoseOverTheOwn()
+        {
+            var shares = new Dictionary<Skillset, double>
+            {
+                [Skillset.Jumps] = SkillsetCombinations.MinimumShare(Skillset.Jumps),
+                [Skillset.Bursts] = 0.8,
+            };
+
+            Assert.That(SkillsetCombinations.RaisedShares(shares), Is.EqualTo(new Dictionary<Skillset, double> { [Skillset.Bursts] = 0.8 }));
+            Assert.That(SkillsetCombinations.RaisedShares(null), Is.Empty);
+        }
+
+        [Test]
         public void TestCoefficientsFileIsBoundedAndIgnoresRemovedSkillsets()
         {
             using var storage = new TemporaryNativeStorage("osu-sr-coefficients");

@@ -109,6 +109,41 @@ namespace osu.Game.Tests.NonVisual.OsuSR
             Assert.That(SkillsetCombinations.IsComboMatch(section, ticked), Is.EqualTo(reason == SectionFitReason.Combo));
         }
 
+        [Test]
+        public void TestMinimumSharesOnlyRaiseWhatIsAsked()
+        {
+            var bursts_section = section(bursts, (bursts, 0.68, 6), (jumps, 0.2, 5));
+
+            SectionFit of(double? minimum, MapSegment? part = null)
+                => SectionFit.Of(part ?? bursts_section, new SectionRequest(new[] { bursts }, SkillsetMixMode.Alternate, false,
+                    MinimumShares: minimum is double m ? new Dictionary<Skillset, double> { [bursts] = m } : null));
+
+            // No setting, or one under the skillset's own (0.6): nothing changes.
+            Assert.That(of(null).Reason, Is.EqualTo(SectionFitReason.Dominant));
+            Assert.That(of(0.6).Reason, Is.EqualTo(SectionFitReason.Dominant));
+            Assert.That(of(0.68).Reason, Is.EqualTo(SectionFitReason.Dominant));
+
+            // Raised over what a section found for the skillset has: not played, even though the index keeps it.
+            var strict = of(0.75);
+            Assert.That(strict.Reason, Is.EqualTo(SectionFitReason.ShareTooLow));
+            Assert.That(strict.Limit, Is.EqualTo(0.75));
+            Assert.That(strict.Share, Is.EqualTo(0.68));
+
+            // The same for a section found for another skillset.
+            var foundForJumps = bursts_section with { Skillset = jumps, Purity = 0.2 };
+            Assert.That(of(null, foundForJumps).Reason, Is.EqualTo(SectionFitReason.Dominant));
+            Assert.That(of(0.75, foundForJumps).Reason, Is.EqualTo(SectionFitReason.ShareTooLow));
+
+            // A section made by the player has no shares: its label decides, so it is kept.
+            var made = bursts_section with { Shares = new Dictionary<Skillset, double>(), LabelStars = null };
+            Assert.That(of(0.9, made).Reason, Is.EqualTo(SectionFitReason.Dominant));
+
+            // The setting doesn't touch combos.
+            var combo = SectionFit.Of(comboSection, new SectionRequest(new[] { jumps, streams }, SkillsetMixMode.Combo, false,
+                MinimumShares: new Dictionary<Skillset, double> { [jumps] = 0.9, [streams] = 0.9 }));
+            Assert.That(combo.Reason, Is.EqualTo(SectionFitReason.Combo));
+        }
+
         private static void check(SectionFit fit, SectionFitReason reason, Skillset? subject, double? limit)
         {
             TestContext.Out.WriteLine(fit.Describe());

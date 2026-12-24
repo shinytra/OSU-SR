@@ -129,6 +129,7 @@ namespace osu.Game.OsuSR.Screens
             var history = playHistory.Snapshot();
             var wantedDuration = duration;
             var request = currentRequest;
+            finder.PlayedMinimumShares = SkillsetCombinations.RaisedShares(request.MinimumShares);
 
             return Task.Run(() =>
             {
@@ -186,6 +187,8 @@ namespace osu.Game.OsuSR.Screens
 
             if (!isRetry && segment.BeatmapID is Guid played)
                 playHistory.Add(played, segment);
+
+            PlayedLog.Add(storage, working.BeatmapInfo, segment, currentRequest);
 
             Ruleset.Value = osuRuleset;
             Beatmap.Value = working;
