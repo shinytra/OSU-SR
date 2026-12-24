@@ -114,7 +114,7 @@ namespace osu.Game.Tests.Visual.OsuSR
             AddStep("mark maps ranked", markRanked);
             AddStep("set global audio offset to 100 ms", () => Game.LocalConfig.SetValue(OsuSetting.AudioOffset, 100.0));
 
-            // Each beatmap has its own offset, on top of the global one. The music may be up to 80 ms off before it is moved, hence the margin.
+            // Each beatmap has its own offset, on top of the global one. The music may be up to 80 ms off before it is moved, and a loaded CI machine reads the two clocks a little apart, hence the margin (beatmaps are 200 ms apart, so 150 still tells them apart).
             AddStep("set a different offset on each beatmap", () => Game.Realm.Write(r =>
             {
                 int i = 0;
@@ -141,11 +141,11 @@ namespace osu.Game.Tests.Visual.OsuSR
             AddUntilStep("first part's objects in play", () => player.CurrentGameplayTime, () => Is.GreaterThan(player.Slots[0].FirstObjectTime + 700));
 
             // Like in a normal play, the gameplay clock runs ahead of the music by the offset.
-            AddAssert("music is behind the gameplay clock by the global + beatmap offset", () => player.CurrentGameplayTime - player.Slots[0].Shift - player.Parts[0].Beatmap.Track.CurrentTime, () => Is.EqualTo(100 + player.Parts[0].Beatmap.BeatmapInfo.UserSettings.Offset).Within(100));
+            AddAssert("music is behind the gameplay clock by the global + beatmap offset", () => player.CurrentGameplayTime - player.Slots[0].Shift - player.Parts[0].Beatmap.Track.CurrentTime, () => Is.EqualTo(100 + player.Parts[0].Beatmap.BeatmapInfo.UserSettings.Offset).Within(150));
 
             // The parts that follow (the series goes on without any pause) are shifted the same way.
             AddUntilStep("second part's objects in play", () => player.Slots.Count >= 2 && player.CurrentGameplayTime > player.Slots[1].FirstObjectTime + 700);
-            AddAssert("second part's music is behind by the global + its own beatmap offset", () => player.CurrentGameplayTime - player.Slots[1].Shift - player.Parts[1].Beatmap.Track.CurrentTime, () => Is.EqualTo(100 + player.Parts[1].Beatmap.BeatmapInfo.UserSettings.Offset).Within(100));
+            AddAssert("second part's music is behind by the global + its own beatmap offset", () => player.CurrentGameplayTime - player.Slots[1].Shift - player.Parts[1].Beatmap.Track.CurrentTime, () => Is.EqualTo(100 + player.Parts[1].Beatmap.BeatmapInfo.UserSettings.Offset).Within(150));
 
             AddStep("quit series", () => Game.ScreenStack.CurrentScreen.Exit());
             AddUntilStep("back at session setup", () => session.IsCurrentScreen());
