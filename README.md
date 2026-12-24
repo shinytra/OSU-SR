@@ -17,6 +17,10 @@ et les enchaîne dans une seule session de jeu continue, avec des transitions na
 - **Plusieurs skillsets** : mode *alterner* (les passages alternent entre les skillsets cochés) ou mode *combo* (chaque skillset coché doit peser au moins 30 % du passage, avec des étoiles comparables).
 - **Mode série** : N passages mis bout à bout comme **un seul gameplay**, sans écran de chargement. La musique de chaque map est calée sur le temps, le tempo glisse vers le BPM suivant et un fondu enchaîné relie les morceaux. AR/CS/OD/HP suivent chaque map. Une série peut être infinie.
 - **Index des maps** : liste de la bibliothèque avec ses passages ; on peut changer le skillset ou les bornes d'un passage, l'exclure ou en ajouter un. Ces corrections sont conservées à part du cache.
+- **Rejouer / passer** (passage par passage) : **F4** rejoue le passage en cours, **F7** passe au suivant. Pas disponible en mode série (sauter dans un gameplay continu compterait les notes sautées comme des miss).
+- **Profils de réglage** : section « Profils » de l'écran training, pour sauver le réglage actuel sous un nom et le recharger en un clic.
+- **Progression** : chaque session terminée est enregistrée (`osu-sr/session-history.json`) et le résumé compare la précision par skillset à la dernière fois.
+- **Difficulté adaptative** (case à cocher, désactivée par défaut) : les étoiles visées montent ou baissent selon ta précision, en série comme passage par passage.
 - **Versus** : duel de pc à pc (hôte/invité, sans serveur), avec un relais Cloudflare en secours quand la connexion directe échoue.
 - **Étoiles comparables** : les étoiles de chaque skillset sont rééquilibrées par des coefficients modifiables (`osu-sr/skillset-coefficients.json`).
 - Seules les maps **ranked / approved / loved** de votre bibliothèque locale sont utilisées.
