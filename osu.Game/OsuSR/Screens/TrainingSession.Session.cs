@@ -24,6 +24,9 @@ namespace osu.Game.OsuSR.Screens
         /// </summary>
         public void StartSession() => startSession();
 
+        /// <summary>This session was added to the history already (stopping can happen more than once).</summary>
+        private bool historyRecorded;
+
         private void startSession()
         {
             if (running || SelectedSkillsets.Length == 0)

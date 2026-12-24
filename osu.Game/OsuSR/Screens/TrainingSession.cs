@@ -237,7 +237,6 @@ namespace osu.Game.OsuSR.Screens
 
         private CancellationTokenSource? preparationCancellation;
         private SegmentPlayer? currentPlayer;
-        private bool historyRecorded;
 
         /// <summary>Skillsets of the segments started so far this session, oldest first (the one playing included).</summary>
         private readonly List<Skillset> startedSkillsets = new List<Skillset>();
