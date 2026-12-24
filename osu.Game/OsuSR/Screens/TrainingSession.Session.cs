@@ -168,6 +168,8 @@ namespace osu.Game.OsuSR.Screens
             if (segment.BeatmapID is Guid played)
                 playHistory.Add(played, segment);
 
+            PlayedLog.Add(storage, working.BeatmapInfo, segment, currentRequest);
+
             Ruleset.Value = osuRuleset;
             Beatmap.Value = working;
             Mods.Value = new[]

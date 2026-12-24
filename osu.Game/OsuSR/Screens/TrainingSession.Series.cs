@@ -182,6 +182,7 @@ namespace osu.Game.OsuSR.Screens
 
                 // Not the same section again, nor the same map for a while (the same logic as single parts, see PlayHistory).
                 history.Add(segment.BeatmapID!.Value, segment);
+                PlayedLog.Add(storage, working.BeatmapInfo, segment, null);
 
                 bpm = working.BeatmapInfo.BPM;
 

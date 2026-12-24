@@ -66,19 +66,19 @@ namespace osu.Game.OsuSR
             {
                 string path = this.storage.GetFullPath(string.Empty);
 
-                if (sharedStates.TryGetValue(path, out var existing))
+                if (shared_states.TryGetValue(path, out var existing))
                     state = existing;
                 else
                 {
                     state = new State { Overrides = new SegmentOverrides(storage) };
                     load();
-                    sharedStates[path] = state;
+                    shared_states[path] = state;
                 }
             }
         }
 
         private static readonly object shared_lock = new object();
-        private static readonly Dictionary<string, State> sharedStates = new Dictionary<string, State>();
+        private static readonly Dictionary<string, State> shared_states = new Dictionary<string, State>();
 
         private SegmentCache(SegmentCache other, string signature)
         {

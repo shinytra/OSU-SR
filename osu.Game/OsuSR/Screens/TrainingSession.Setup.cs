@@ -425,6 +425,12 @@ namespace osu.Game.OsuSR.Screens
                                                 Text = "Index des maps (voir et corriger les sections)",
                                                 Action = () => this.Push(new MapIndexScreen(segmentCache, finder, IncludeUnknownStatus.Value, currentRequest)),
                                             },
+                                            new RoundedButton
+                                            {
+                                                RelativeSizeAxes = Axes.X,
+                                                Text = "Copier l'historique des passages joués (50 derniers)",
+                                                Action = () => clipboard.SetText(string.Join(Environment.NewLine, PlayedLog.Read(storage, 50))),
+                                            },
                                         }
                                     },
                                 }
