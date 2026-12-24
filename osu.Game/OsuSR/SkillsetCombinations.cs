@@ -103,12 +103,12 @@ namespace osu.Game.OsuSR
             Skillset.Alt => 0.55,
             Skillset.FingerControl => 0.35,
             // Tech and sliders are a few special notes among regular ones.
-            // OSU SR: tech at a quarter of the notes (as many as a label needs): structure is spread over a part, and a tech part is rated as a whole.
-            Skillset.Tech => 0.25,
+            // OSU SR: tech and reading at 40 % of the notes: at a quarter, parts that were mostly jumps came out as tech (on 400 maps, the 10 weakest were all 42-95 % jumps).
+            Skillset.Tech => 0.4,
             Skillset.Sliders => 0.25,
             // Low AR is all the notes of a low AR map but its streams and sparse bits: half of a part is enough, the hardest to read wins.
             Skillset.LowAr => 0.5,
-            Skillset.Reading => 0.3,
+            Skillset.Reading => 0.4,
             _ => 1,
         };
 

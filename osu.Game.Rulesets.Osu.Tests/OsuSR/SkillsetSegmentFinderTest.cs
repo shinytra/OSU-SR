@@ -739,7 +739,10 @@ namespace osu.Game.Rulesets.Osu.Tests.OsuSR
         {
             // A 6.4★ map: its tech parts used to be rated from their tech notes alone (about 3★, the jumps parts 5.3★).
             var beatmap = GetBeatmap("2593923");
-            var refined = finder.FindRefinedSegments(beatmap, new[] { Skillset.Tech, Skillset.Jumps }, 3);
+
+            // (This is about how tech parts are rated, so the tech floor is the old, lower one: this map's tech notes are about a third of its parts.)
+            var lenient = new SkillsetSegmentFinder { Tuning = FinderTuning.Parse("tech.floor=0.25") };
+            var refined = lenient.FindRefinedSegments(beatmap, new[] { Skillset.Tech, Skillset.Jumps }, 3);
             var tech = refined[Skillset.Tech];
 
             Assert.That(tech, Is.Not.Empty);
@@ -748,8 +751,8 @@ namespace osu.Game.Rulesets.Osu.Tests.OsuSR
             {
                 TestContext.Out.WriteLine($"{segment}: {string.Join(", ", segment.LabelStars!.Select(p => $"{p.Key} {p.Value:N2}"))}");
 
-                Assert.That(segment.StarRating, Is.EqualTo(finder.CalculateStarRating(beatmap, segment)).Within(1e-9));
-                Assert.That(finder.Weights.AdjustedStars(segment), Is.EqualTo(segment.StarRating * finder.Weights[Skillset.Tech]).Within(1e-9));
+                Assert.That(segment.StarRating, Is.EqualTo(lenient.CalculateStarRating(beatmap, segment)).Within(1e-9));
+                Assert.That(lenient.Weights.AdjustedStars(segment), Is.EqualTo(segment.StarRating * lenient.Weights[Skillset.Tech]).Within(1e-9));
                 Assert.That(SkillsetCombinations.PlayableAs(segment, new[] { Skillset.Tech }), segment.Mixed ? Is.Null : Is.EqualTo(Skillset.Tech));
 
                 // Tech notes rated with the move into each of them are rated as part of this map, not as a much easier map of scattered notes.
