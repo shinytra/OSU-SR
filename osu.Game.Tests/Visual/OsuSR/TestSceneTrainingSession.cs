@@ -5,8 +5,10 @@ using System;
 using System.Linq;
 using NUnit.Framework;
 using osuTK.Input;
+using osu.Framework.Audio.Track;
 using osu.Framework.Extensions;
 using osu.Framework.Graphics;
+using osu.Framework.Graphics.Audio;
 using osu.Framework.Testing;
 using osu.Game.Graphics.UserInterface;
 using osu.Game.Graphics.UserInterfaceV2;
@@ -116,6 +118,81 @@ namespace osu.Game.Tests.Visual.OsuSR
 
             AddStep("quit segment", () => Game.ScreenStack.CurrentScreen.Exit());
             AddUntilStep("back at session setup", () => session.IsCurrentScreen());
+        }
+
+        [Test]
+        public void TestMusicDoesNotPileUpWhenSkippingAndStopsInPause()
+        {
+            AddStep("import beatmap", () => BeatmapImportHelper.LoadQuickOszIntoOsu(Game).WaitSafely());
+            AddStep("mark maps ranked", markRanked);
+
+            AddStep("enter jumps session", () => Game.ScreenStack.Push(session = new TrainingSession(new[] { Skillset.Jumps }, finder)));
+            AddUntilStep("wait for session", () => session.IsCurrentScreen());
+
+            AddStep("allow any star rating", () =>
+            {
+                session.MinimumStars.Value = 0;
+                session.MaximumStars.Value = 12;
+            });
+            AddStep("start", () => session.StartSession());
+
+            SegmentPlayer player = null!;
+            AddUntilStep("wait for segment player", () => (player = (Game.ScreenStack.CurrentScreen as SegmentPlayer)!) != null && player.CurrentGameplayTime > player.Segment.StartTime);
+
+            for (int i = 0; i < 3; i++)
+            {
+                SegmentPlayer previous = player;
+                AddStep("skip with F7", () => InputManager.Key(Key.F7));
+                AddUntilStep("next part is played", () => (player = (Game.ScreenStack.CurrentScreen as SegmentPlayer)!) != null && player != previous && player.CurrentGameplayTime > player.Segment.StartTime);
+            }
+
+            AddWaitStep("let the old tracks fade out", 20);
+            AddAssert("exactly one track runs", () => Game.ChildrenOfType<DrawableTrack>().Count(t => t.IsRunning), () => Is.EqualTo(1));
+
+            AddStep("pause", () => player.Pause());
+            AddUntilStep("gameplay paused", () => player.ChildrenOfType<Screens.Play.GameplayClockContainer>().First().IsPaused.Value);
+            AddWaitStep("wait while paused", 10);
+            AddAssert("no music in the pause", () => Game.ChildrenOfType<DrawableTrack>().Count(t => t.IsRunning), () => Is.Zero);
+
+            AddStep("quit segment", () => Game.ScreenStack.CurrentScreen.Exit());
+            AddUntilStep("back at session setup", () => session.IsCurrentScreen());
+        }
+
+        [Test]
+        public void TestSeriesMusicStopsInPauseAndDoesNotPileUp()
+        {
+            AddStep("import beatmap", () => BeatmapImportHelper.LoadQuickOszIntoOsu(Game).WaitSafely());
+            AddStep("mark maps ranked", markRanked);
+
+            AddStep("enter jumps session", () => Game.ScreenStack.Push(session = new TrainingSession(new[] { Skillset.Jumps }, finder)));
+            AddUntilStep("wait for session", () => session.IsCurrentScreen());
+
+            AddStep("configure series", () =>
+            {
+                session.MinimumStars.Value = 0;
+                session.MaximumStars.Value = 12;
+                session.SeriesMode.Value = true;
+                session.SeriesLength.Value = 3;
+            });
+            AddStep("start", () => session.StartSession());
+
+            SeriesPlayer player = null!;
+
+            AddUntilStep("series player shown", () => (player = (Game.ScreenStack.CurrentScreen as SeriesPlayer)!) != null);
+            AddUntilStep("second part's objects in play", () => player.Slots.Count >= 2 && player.CurrentGameplayTime > player.Slots[1].FirstObjectTime + 700);
+
+            AddAssert("music of parts never piles up (at most two while crossfading)", () => runningTracks(player), () => Is.LessThanOrEqualTo(2));
+
+            AddStep("pause", () => player.Pause());
+            AddUntilStep("gameplay paused", () => player.ChildrenOfType<Screens.Play.GameplayClockContainer>().First().IsPaused.Value);
+            AddWaitStep("wait while paused", 10);
+            AddAssert("no music in the pause", () => runningTracks(player), () => Is.Zero);
+
+            AddStep("quit series", () => Game.ScreenStack.CurrentScreen.Exit());
+            AddUntilStep("back at session setup", () => session.IsCurrentScreen());
+            AddAssert("no music left running", () => Game.ChildrenOfType<DrawableTrack>().Count(t => t.IsRunning), () => Is.LessThanOrEqualTo(1));
+
+            int runningTracks(SeriesPlayer p) => p.Parts.Count(part => part.Beatmap.TrackLoaded && part.Beatmap.Track.IsRunning);
         }
 
         [Test]
