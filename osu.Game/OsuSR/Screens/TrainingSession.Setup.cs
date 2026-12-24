@@ -73,7 +73,7 @@ namespace osu.Game.OsuSR.Screens
                 SkillsetEnabled[skillset].Value = true;
 
             var ruleset = osuRuleset.CreateInstance();
-            SelectedMods.Value = settings.Mods.Select(m => m.ToMod(ruleset)).ToArray();
+            SelectedMods.Value = settings.ModsFor(ruleset);
             applyMods();
 
             // The mods are chosen with the same selection screen as in the song select.
