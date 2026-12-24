@@ -24,6 +24,9 @@ namespace osu.Game.OsuSR.Screens
         /// </summary>
         public void StartSession() => startSession();
 
+        /// <summary>This session was added to the history already (stopping can happen more than once).</summary>
+        private bool historyRecorded;
+
         private void startSession()
         {
             if (running || SelectedSkillsets.Length == 0)
@@ -40,6 +43,7 @@ namespace osu.Game.OsuSR.Screens
             running = true;
             Volatile.Write(ref sessionRunning, true);
             results.Clear();
+            historyRecorded = false;
             startedSkillsets.Clear();
             playHistory.Clear();
             currentBeatmapId = null;
@@ -77,7 +81,18 @@ namespace osu.Game.OsuSR.Screens
             restoreVolume();
             countdownText.FadeOut(200);
             setupPanel.FadeIn(200);
-            statusText.Text = string.Join("\n", new[] { summary ?? (results.Count > 0 ? "Session terminée." : string.Empty) }.Concat(SessionSummary.Build(results)).Where(l => l.Length > 0));
+            // The past sessions are read before this one is added, so the lines compare with the last time.
+            var history = results.Count > 0 ? SessionHistory.Load(storage) : null;
+            var summaryLines = SessionSummary.Build(results, history);
+
+            if (history != null && !historyRecorded && SessionHistory.Record(results, DateTime.Now) is { } record)
+            {
+                historyRecorded = true;
+                history.Add(record);
+                history.Save(storage);
+            }
+
+            statusText.Text = string.Join("\n", new[] { summary ?? (results.Count > 0 ? "Session terminée." : string.Empty) }.Concat(summaryLines).Where(l => l.Length > 0));
         }
 
         /// <summary>Series fade the music out and in, so the volume has to be put back for the menus.</summary>
