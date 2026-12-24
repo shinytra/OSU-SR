@@ -4,6 +4,7 @@
 using System.Linq;
 using NUnit.Framework;
 using osu.Framework.Extensions;
+using osu.Framework.Testing;
 using osu.Framework.Screens;
 using osu.Game.Beatmaps;
 using osu.Game.Configuration;
@@ -72,6 +73,81 @@ namespace osu.Game.Tests.Visual.OsuSR
             AddStep("quit segment", () => Game.ScreenStack.CurrentScreen.Exit());
             AddUntilStep("back at session setup", () => session.IsCurrentScreen());
 
+            AddStep("exit session", () => session.Exit());
+            AddAssert("segment mod removed from selection", () => Game.SelectedMods.Value.OfType<OsuModSegment>(), () => Is.Empty);
+        }
+
+        [Test]
+        public void TestLeavingAndReopeningTrainingKeepsTheIndexAndSettings()
+        {
+            AddStep("import beatmap", () => BeatmapImportHelper.LoadQuickOszIntoOsu(Game).WaitSafely());
+            AddStep("mark maps ranked", markRanked);
+
+            AddStep("enter session", () => Game.ScreenStack.Push(session = new TrainingSession(new[] { Skillset.Jumps }, finder)));
+            AddUntilStep("wait for session", () => session.IsCurrentScreen());
+            AddStep("set 0-11 stars", () =>
+            {
+                session.MinimumStars.Value = 0;
+                session.MaximumStars.Value = 11;
+            });
+
+            // Out and back in, quickly, while the index may still be running.
+            AddStep("leave", () => session.Exit());
+            AddUntilStep("back on the menu", () => !(Game.ScreenStack.CurrentScreen is TrainingSession));
+            AddStep("enter again", () => Game.ScreenStack.Push(session = new TrainingSession(new[] { Skillset.Jumps }, finder)));
+            AddUntilStep("wait for session", () => session.IsCurrentScreen() && session.IsLoaded);
+
+            AddAssert("settings kept", () => (session.MinimumStars.Value, session.MaximumStars.Value), () => Is.EqualTo((0.0, 11.0)));
+
+            AddStep("start", () => session.StartSession());
+            AddUntilStep("a part is played", () => Game.ScreenStack.CurrentScreen is SegmentPlayer);
+            AddStep("quit", () => Game.ScreenStack.CurrentScreen.Exit());
+            AddUntilStep("back at session setup", () => session.IsCurrentScreen());
+            AddStep("exit session", () => session.Exit());
+        }
+
+        [Test]
+        public void TestPauseThenQuitEndsTheSession()
+        {
+            // Longer parts than the other tests, so there is time to pause in the middle of one.
+            var longFinder = new SkillsetSegmentFinder
+            {
+                SegmentLength = (12000, 12000),
+                LeadIn = 500,
+                MinimumGap = 0,
+                SnapToBars = false,
+                MinimumPurity = 0,
+                MinimumMatchingObjects = 0,
+                SignificantShare = 2,
+            };
+
+            AddStep("import beatmap", () => BeatmapImportHelper.LoadQuickOszIntoOsu(Game).WaitSafely());
+            AddStep("mark maps ranked", markRanked);
+
+            AddStep("enter jumps session", () => Game.ScreenStack.Push(session = new TrainingSession(new[] { Skillset.Jumps }, longFinder)));
+            AddUntilStep("wait for session", () => session.IsCurrentScreen());
+            AddStep("allow any star rating", () =>
+            {
+                session.MinimumStars.Value = 0;
+                session.MaximumStars.Value = 12;
+            });
+            AddStep("start", () => session.StartSession());
+
+            SegmentPlayer player = null!;
+
+            AddUntilStep("segment running", () => (player = (Game.ScreenStack.CurrentScreen as SegmentPlayer)!) != null && player.CurrentGameplayTime > player.Segment.FirstObjectTime - 200);
+            AddStep("pause", () => player.Pause());
+            AddUntilStep("gameplay paused", () => player.ChildrenOfType<osu.Game.Screens.Play.GameplayClockContainer>().First().IsPaused.Value);
+
+            double pausedAt = 0;
+            AddStep("remember the time", () => pausedAt = player.CurrentGameplayTime);
+            AddWaitStep("wait while paused", 10);
+            AddAssert("time did not move", () => player.CurrentGameplayTime, () => Is.EqualTo(pausedAt).Within(1));
+            AddAssert("nothing recorded while paused", () => session.Results, () => Is.Empty);
+
+            AddStep("quit from the pause menu", () => player.Exit());
+            AddUntilStep("back at session setup", () => session.IsCurrentScreen());
+            AddAssert("no part counted", () => session.Results, () => Is.Empty);
             AddStep("exit session", () => session.Exit());
             AddAssert("segment mod removed from selection", () => Game.SelectedMods.Value.OfType<OsuModSegment>(), () => Is.Empty);
         }
