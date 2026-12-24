@@ -21,7 +21,7 @@ namespace osu.Game.OsuSR
         /// <summary>The name without what a file name can't hold, or empty when nothing is left.</summary>
         public static string Clean(string? name)
         {
-            var invalid = System.IO.Path.GetInvalidFileNameChars();
+            char[] invalid = System.IO.Path.GetInvalidFileNameChars();
             return new string((name ?? string.Empty).Where(c => !invalid.Contains(c)).ToArray()).Trim();
         }
 
