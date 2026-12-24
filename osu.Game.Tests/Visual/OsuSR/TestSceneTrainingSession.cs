@@ -5,7 +5,6 @@ using System;
 using System.Linq;
 using NUnit.Framework;
 using osuTK.Input;
-using osu.Framework.Audio.Track;
 using osu.Framework.Extensions;
 using osu.Framework.Graphics;
 using osu.Framework.Graphics.Audio;
@@ -193,6 +192,110 @@ namespace osu.Game.Tests.Visual.OsuSR
             AddAssert("no music left running", () => Game.ChildrenOfType<DrawableTrack>().Count(t => t.IsRunning), () => Is.LessThanOrEqualTo(1));
 
             int runningTracks(SeriesPlayer p) => p.Parts.Count(part => part.Beatmap.TrackLoaded && part.Beatmap.Track.IsRunning);
+        }
+
+        [Test]
+        public void TestMusicWithSeveralMapsSkippedEarlyAndInThePause()
+        {
+            AddStep("import a first map", () => BeatmapImportHelper.LoadQuickOszIntoOsu(Game).WaitSafely());
+            AddStep("import a second map (other music)", () => BeatmapImportHelper.LoadOszIntoOsu(Game).WaitSafely());
+            AddStep("mark maps ranked", markRanked);
+
+            AddStep("enter jumps and streams session", () => Game.ScreenStack.Push(session = new TrainingSession(new[] { Skillset.Jumps, Skillset.Streams }, finder)));
+            AddUntilStep("wait for session", () => session.IsCurrentScreen());
+            AddStep("allow any star rating", () =>
+            {
+                session.MinimumStars.Value = 0;
+                session.MaximumStars.Value = 12;
+            });
+            AddStep("start", () => session.StartSession());
+
+            SegmentPlayer player = null!;
+
+            // Skipped as soon as each part is shown, before its music has even started: the fades of the previous maps must not stay.
+            for (int i = 0; i < 5; i++)
+            {
+                SegmentPlayer previous = player;
+                AddUntilStep("a part is shown", () => (player = (Game.ScreenStack.CurrentScreen as SegmentPlayer)!) != null && player != previous);
+                AddStep("skip at once with F7", () => InputManager.Key(Key.F7));
+            }
+
+            AddUntilStep("a part is played", () => (player = (Game.ScreenStack.CurrentScreen as SegmentPlayer)!) != null && player.CurrentGameplayTime > player.Segment.StartTime);
+
+            // The global "next music" key (F5) must do nothing during a play: it used to change the map under the player and start another track, still running in the pause.
+            WorkingBeatmap playedMap = null!;
+            AddStep("remember the played map", () => playedMap = Game.Beatmap.Value);
+            AddStep("press next music 5 times", () =>
+            {
+                for (int i = 0; i < 5; i++)
+                    InputManager.Key(Key.F5);
+            });
+            AddAssert("the map did not change", () => Game.Beatmap.Value, () => Is.SameAs(playedMap));
+
+            AddWaitStep("let the old tracks fade out", 20);
+            AddAssert("exactly one track runs", () => Game.ChildrenOfType<DrawableTrack>().Count(t => t.IsRunning), () => Is.EqualTo(1));
+
+            AddStep("pause", () => player.Pause());
+            AddUntilStep("gameplay paused", () => player.ChildrenOfType<Screens.Play.GameplayClockContainer>().First().IsPaused.Value);
+            AddWaitStep("wait while paused", 10);
+            AddAssert("no music in the pause", () => Game.ChildrenOfType<DrawableTrack>().Count(t => t.IsRunning), () => Is.Zero);
+
+            AddStep("quit segment", () => Game.ScreenStack.CurrentScreen.Exit());
+            AddUntilStep("back at session setup", () => session.IsCurrentScreen());
+            AddWaitStep("let the music fade", 10);
+            AddAssert("the session left no music running behind", () => Game.ChildrenOfType<DrawableTrack>().Count(t => t.IsRunning), () => Is.LessThanOrEqualTo(1));
+        }
+
+        [Test]
+        public void TestSeriesWithSeveralMapsPausedDuringACrossfade()
+        {
+            AddStep("import a first map", () => BeatmapImportHelper.LoadQuickOszIntoOsu(Game).WaitSafely());
+            AddStep("import a second map (other music)", () => BeatmapImportHelper.LoadOszIntoOsu(Game).WaitSafely());
+            AddStep("mark maps ranked", markRanked);
+
+            AddStep("enter session", () => Game.ScreenStack.Push(session = new TrainingSession(new[] { Skillset.Jumps, Skillset.Streams }, finder)));
+            AddUntilStep("wait for session", () => session.IsCurrentScreen());
+
+            AddStep("configure series", () =>
+            {
+                session.MinimumStars.Value = 0;
+                session.MaximumStars.Value = 12;
+                session.SeriesMode.Value = true;
+                session.SeriesLength.Value = 4;
+            });
+            AddStep("start", () => session.StartSession());
+
+            SeriesPlayer player = null!;
+            AddUntilStep("series player shown", () => (player = (Game.ScreenStack.CurrentScreen as SeriesPlayer)!) != null);
+
+            // Never more tracks running than there are parts audible (two at most: the one fading out and the one fading in).
+            AddUntilStep("the series is playing", () => player.CurrentGameplayTime > player.Slots[0].FirstObjectTime);
+
+            WorkingBeatmap playedMap = null!;
+            AddStep("remember the played map", () => playedMap = Game.Beatmap.Value);
+            AddStep("press next music 5 times", () =>
+            {
+                for (int i = 0; i < 5; i++)
+                    InputManager.Key(Key.F5);
+            });
+            AddAssert("the map did not change", () => Game.Beatmap.Value, () => Is.SameAs(playedMap));
+            AddUntilStep("two parts are audible at once", () =>
+            {
+                Assert.That(runningTracks(player), Is.LessThanOrEqualTo(audibleParts(player)));
+                return audibleParts(player) >= 2;
+            });
+
+            AddStep("pause in the middle of the crossfade", () => player.Pause());
+            AddUntilStep("gameplay paused", () => player.ChildrenOfType<Screens.Play.GameplayClockContainer>().First().IsPaused.Value);
+            AddWaitStep("wait while paused", 10);
+            AddAssert("no music in the pause", () => runningTracks(player), () => Is.Zero);
+
+            AddStep("quit series", () => Game.ScreenStack.CurrentScreen.Exit());
+            AddUntilStep("back at session setup", () => session.IsCurrentScreen());
+            AddAssert("no part's music left running", () => player.Parts.Count(part => part.Beatmap.TrackLoaded && part.Beatmap.Track.IsRunning), () => Is.Zero);
+
+            int runningTracks(SeriesPlayer p) => p.Parts.Select(part => part.Beatmap).Distinct().Count(b => b.TrackLoaded && b.Track.IsRunning);
+            int audibleParts(SeriesPlayer p) => Enumerable.Range(0, p.Slots.Count).Count(i => SeriesTimeline.IsAudible(p.Slots, i, p.CurrentGameplayTime));
         }
 
         [Test]

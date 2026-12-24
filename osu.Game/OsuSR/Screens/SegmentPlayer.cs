@@ -70,6 +70,9 @@ namespace osu.Game.OsuSR.Screens
             });
         }
 
+        // Like the stock player loader does for a play: the global "next / previous / play" music keys must not change the map or start another track during a play.
+        public override bool? AllowGlobalTrackControl => false;
+
         // Keys reach a screen that isn't focused only if it asks for them.
         public override bool HandleNonPositionalInput => true;
 

@@ -84,6 +84,9 @@ namespace osu.Game.OsuSR.Screens
 
         public IReadOnlyList<SeriesSlot> Slots => slots;
 
+        // Like the stock player loader does for a play: the global "next / previous / play" music keys must not change the map or start another track during a play.
+        public override bool? AllowGlobalTrackControl => false;
+
         /// <summary>Results of the parts played, in order. Set when the player ends (and also when it is left early, for the parts played).</summary>
         public IReadOnlyList<SegmentResult> Results { get; private set; } = Array.Empty<SegmentResult>();
 
