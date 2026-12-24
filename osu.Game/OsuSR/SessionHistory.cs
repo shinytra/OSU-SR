@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using JetBrains.Annotations;
 using Newtonsoft.Json;
 using osu.Framework.Logging;
 using osu.Framework.Platform;
@@ -12,9 +13,11 @@ using osu.Game.OsuSR.Screens;
 namespace osu.Game.OsuSR
 {
     /// <summary>One played skillset in a finished session.</summary>
+    [UsedImplicitly(ImplicitUseTargetFlags.WithMembers)] // Read and written by the JSON file.
     public record SkillsetProgress(string Skillset, int Parts, double Accuracy, double? Stars);
 
     /// <summary>A finished session: when, and how each skillset went.</summary>
+    [UsedImplicitly(ImplicitUseTargetFlags.WithMembers)]
     public record SessionRecord(DateTime Date, List<SkillsetProgress> Skillsets);
 
     /// <summary>
