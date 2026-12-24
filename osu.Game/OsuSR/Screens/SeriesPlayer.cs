@@ -217,16 +217,20 @@ namespace osu.Game.OsuSR.Screens
         /// <summary>
         /// F7: drops what is left of the part being played and goes on at the start of the next one (its music included, from its own lead-in).
         /// The objects skipped over are never made, so they are not misses; the part is left out of the results. Not possible in a versus (both players play the same parts),
-        /// when the next part is not ready yet, or once the next part's music has started.
+        /// when the next part is not ready yet, in the pause, on the last part, or once the next part's music has started.
         /// </summary>
         /// <returns>Whether the part was skipped.</returns>
         public bool SkipCurrentPart()
         {
-            if (!started || finishing || versus != null)
+            if (!started || finishing || versus != null || GameplayClockContainer.IsPaused.Value)
                 return false;
 
             double time = GameplayClockContainer.CurrentTime;
             int index = SeriesTimeline.PartAt(slots, time);
+
+            // Pressed again right after a skip: the last notes of the part skipped are still being played (the next music starts before they end), so it is the next part that goes.
+            while (skippedParts.Contains(index))
+                index++;
 
             if (index + 1 >= slots.Count)
                 return false;

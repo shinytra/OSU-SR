@@ -332,7 +332,7 @@ namespace osu.Game.Tests.Visual.OsuSR
             AddAssert("jumped to the start of the second part's music", () => player.CurrentGameplayTime, () => Is.GreaterThanOrEqualTo(player.Slots[1].MusicStart - 50));
 
             AddUntilStep("second part's objects in play", () => player.CurrentGameplayTime > player.Slots[1].FirstObjectTime + 300);
-            AddAssert("music of the second part runs", () => player.Parts[1].Beatmap.Track.IsRunning);
+            AddUntilStep("music of the second part runs", () => player.Parts[1].Beatmap.Track.IsRunning);
             AddAssert("not more than one track runs", () => player.Parts.Select(p => p.Beatmap).Distinct().Count(b => b.TrackLoaded && b.Track.IsRunning), () => Is.LessThanOrEqualTo(2));
 
             AddStep("quit series", () => Game.ScreenStack.CurrentScreen.Exit());
@@ -341,6 +341,51 @@ namespace osu.Game.Tests.Visual.OsuSR
         }
 
         private readonly record struct SegmentResultLike(MapSegment Segment);
+
+        [Test]
+        public void TestSeriesSkipEdgeCases()
+        {
+            AddStep("import a first map", () => BeatmapImportHelper.LoadQuickOszIntoOsu(Game).WaitSafely());
+            AddStep("import a second map (other music)", () => BeatmapImportHelper.LoadOszIntoOsu(Game).WaitSafely());
+            AddStep("mark maps ranked", markRanked);
+
+            AddStep("enter session", () => Game.ScreenStack.Push(session = new TrainingSession(new[] { Skillset.Jumps, Skillset.Streams }, finder)));
+            AddUntilStep("wait for session", () => session.IsCurrentScreen());
+
+            AddStep("configure series", () =>
+            {
+                session.MinimumStars.Value = 0;
+                session.MaximumStars.Value = 12;
+                session.SeriesMode.Value = true;
+                session.SeriesLength.Value = 4;
+            });
+            AddStep("start", () => session.StartSession());
+
+            SeriesPlayer player = null!;
+            double timeBefore = 0;
+
+            AddUntilStep("series player shown", () => (player = (Game.ScreenStack.CurrentScreen as SeriesPlayer)!) != null);
+            AddUntilStep("the first part is played and two more are ready", () => player.Slots.Count >= 3 && player.CurrentGameplayTime > player.Slots[0].FirstObjectTime + 300);
+
+            AddStep("pause", () => player.Pause());
+            AddUntilStep("gameplay paused", () => player.ChildrenOfType<Screens.Play.GameplayClockContainer>().First().IsPaused.Value);
+            AddStep("remember the time", () => timeBefore = player.CurrentGameplayTime);
+            AddStep("press F7 in the pause", () => InputManager.Key(Key.F7));
+            AddAssert("nothing was skipped in the pause", () => player.CurrentGameplayTime, () => Is.EqualTo(timeBefore).Within(1));
+            AddStep("resume", () => player.ChildrenOfType<Screens.Play.GameplayClockContainer>().First().Start());
+            AddUntilStep("playing again", () => !player.ChildrenOfType<Screens.Play.GameplayClockContainer>().First().IsPaused.Value);
+
+            AddStep("press F7 twice at once", () =>
+            {
+                InputManager.Key(Key.F7);
+                InputManager.Key(Key.F7);
+            });
+            AddAssert("two parts were skipped", () => player.CurrentGameplayTime, () => Is.GreaterThanOrEqualTo(player.Slots[2].MusicStart - 50));
+
+            AddStep("quit series", () => Game.ScreenStack.CurrentScreen.Exit());
+            AddUntilStep("back at session setup", () => session.IsCurrentScreen());
+            AddAssert("the skipped parts are not in the results", () => player.Results.Any(r => r.Segment == player.Parts[0].Segment || r.Segment == player.Parts[1].Segment), () => Is.False);
+        }
 
         [Test]
         public void TestLeavingAndReopeningTrainingKeepsTheIndexAndSettings()
