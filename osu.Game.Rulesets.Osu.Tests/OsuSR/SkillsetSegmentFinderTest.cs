@@ -416,12 +416,12 @@ namespace osu.Game.Rulesets.Osu.Tests.OsuSR
         }
 
         [Test]
-        public void TestWideFlowAtAltSpeedIsJumps()
+        public void TestWideFlowAtAltSpeedIsAltButVeryWideIsJumps()
         {
             const double beat_230 = 60_000 / 230.0;
             var objects = new List<HitObject>();
 
-            // Going round a very big circle at 130 ms: flowing, but 4 radii per move, which aim decides (fast 1/2 jumps of a jump map with DT).
+            // Going round a very big circle at 130 ms: flowing, 4 radii per move: wide, but alt (only very large gaps are jumps at that speed).
             for (int i = 0; i < 40; i++)
             {
                 double a = i * Math.PI / 4;
@@ -430,9 +430,17 @@ namespace osu.Game.Rulesets.Osu.Tests.OsuSR
 
             var notes = finder.Analyse(createBeatmap(objects, beatLength: beat_230)).Notes;
 
-            Assert.That(notes.Skip(2).All(n => n.AngleDegrees >= PatternClassifier.FLOW_ANGLE && n.DistanceRadii >= PatternClassifier.ALT_MAX_DISTANCE));
-            Assert.That(notes.Count(n => n.Pattern.HasFlag(NotePattern.Jump)), Is.GreaterThan(notes.Count * 0.9));
-            Assert.That(notes.Any(n => n.Pattern.HasFlag(NotePattern.Alt)), Is.False);
+            Assert.That(notes.Skip(2).All(n => n.AngleDegrees >= PatternClassifier.FLOW_ANGLE && n.DistanceRadii >= PatternClassifier.ALT_MAX_DISTANCE && n.DistanceRadii < PatternClassifier.ALT_JUMP_DISTANCE));
+            Assert.That(notes.Count(n => n.Pattern.HasFlag(NotePattern.Alt)), Is.GreaterThan(notes.Count * 0.9));
+            Assert.That(notes.Any(n => n.Pattern.HasFlag(NotePattern.Jump)), Is.False);
+
+            // From corner to corner of the playfield instead (9 radii or more per move): jumps.
+            var far = Enumerable.Range(0, 40).Select(i => (HitObject)circle(i * beat_230 / 2, i % 2 == 0 ? new Vector2(40, 40) : new Vector2(470, 340))).ToList();
+            var farNotes = finder.Analyse(createBeatmap(far, beatLength: beat_230)).Notes;
+
+            Assert.That(farNotes.Skip(2).All(n => n.DistanceRadii >= PatternClassifier.ALT_JUMP_DISTANCE));
+            Assert.That(farNotes.Count(n => n.Pattern.HasFlag(NotePattern.Jump)), Is.GreaterThan(farNotes.Count * 0.9));
+            Assert.That(farNotes.Any(n => n.Pattern.HasFlag(NotePattern.Alt)), Is.False);
         }
 
         [Test]
