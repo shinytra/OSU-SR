@@ -116,23 +116,23 @@ namespace osu.Game.Tests.NonVisual.OsuSR
                         string where = $"{from} -> {to} BPM, lead-in {leadIn}";
                         var first = partAt(from, 1000, 1000 + 2500, 1000 + 14000);
                         var second = partAt(to, 5000, 5000 + leadIn, 5000 + leadIn + 9000);
-                        var slots = new List<SeriesSlot>();
-                        SeriesTimeline.Extend(slots, first, null);
-                        SeriesTimeline.Extend(slots, second, first);
+                        var junction = new List<SeriesSlot>();
+                        SeriesTimeline.Extend(junction, first, null);
+                        SeriesTimeline.Extend(junction, second, first);
 
                         // No note too close to the junction (nor too far from it: the series must stay one flow).
-                        double gap = slots[1].FirstObjectTime - slots[0].EndTime;
-                        Assert.That(gap, Is.EqualTo(slots[0].Gap).Within(0.001), where);
+                        double gap = junction[1].FirstObjectTime - junction[0].EndTime;
+                        Assert.That(gap, Is.EqualTo(junction[0].Gap).Within(0.001), where);
                         Assert.That(gap, Is.InRange(SeriesTimeline.MINIMUM_GAP, SeriesTimeline.MAXIMUM_GAP), where);
 
                         // The second part's music is exactly in time on its first object, and its position never goes backwards before that.
-                        Assert.That(SeriesTimeline.TrackPositionAt(slots, 1, slots[1].FirstObjectTime), Is.EqualTo(5000 + leadIn).Within(0.001), where);
+                        Assert.That(SeriesTimeline.TrackPositionAt(junction, 1, junction[1].FirstObjectTime), Is.EqualTo(5000 + leadIn).Within(0.001), where);
 
                         double? previous = null;
 
-                        for (double t = slots[1].MusicStart; t <= slots[1].FirstObjectTime; t += 10)
+                        for (double t = junction[1].MusicStart; t <= junction[1].FirstObjectTime; t += 10)
                         {
-                            double position = SeriesTimeline.TrackPositionAt(slots, 1, t)!.Value;
+                            double position = SeriesTimeline.TrackPositionAt(junction, 1, t)!.Value;
                             Assert.That(previous == null || position >= previous, Is.True, where);
                             previous = position;
                         }
@@ -140,30 +140,30 @@ namespace osu.Game.Tests.NonVisual.OsuSR
                         // The tempo ramps without a jump: it starts at the previous part's pulse, ends at 1, and each step is small.
                         // (With no lead-in there is nothing to ramp: the music starts on the first object.)
                         if (leadIn > 0)
-                            Assert.That(SeriesTimeline.TempoAt(slots, 1, slots[1].MusicStart), Is.EqualTo(slots[1].StartTempo).Within(0.001), where);
+                            Assert.That(SeriesTimeline.TempoAt(junction, 1, junction[1].MusicStart), Is.EqualTo(junction[1].StartTempo).Within(0.001), where);
 
-                        Assert.That(SeriesTimeline.TempoAt(slots, 1, slots[1].FirstObjectTime), Is.EqualTo(1).Within(0.001), where);
-                        Assert.That(SeriesTimeline.TempoAt(slots, 0, slots[0].EndTime + slots[0].Gap + SeriesTimeline.FADE_OUT_LEAD), Is.EqualTo(slots[0].EndTempo).Within(0.001), where);
+                        Assert.That(SeriesTimeline.TempoAt(junction, 1, junction[1].FirstObjectTime), Is.EqualTo(1).Within(0.001), where);
+                        Assert.That(SeriesTimeline.TempoAt(junction, 0, junction[0].EndTime + junction[0].Gap + SeriesTimeline.FADE_OUT_LEAD), Is.EqualTo(junction[0].EndTempo).Within(0.001), where);
 
-                        for (double t = slots[0].FirstObjectTime; t < slots[1].FirstObjectTime; t += 5)
+                        for (double t = junction[0].FirstObjectTime; t < junction[1].FirstObjectTime; t += 5)
                         {
-                            Assert.That(Math.Abs(SeriesTimeline.TempoAt(slots, 0, t + 5) - SeriesTimeline.TempoAt(slots, 0, t)), Is.LessThan(0.01), where);
-                            Assert.That(Math.Abs(SeriesTimeline.TempoAt(slots, 1, t + 5) - SeriesTimeline.TempoAt(slots, 1, t)), Is.LessThan(0.01), where);
+                            Assert.That(Math.Abs(SeriesTimeline.TempoAt(junction, 0, t + 5) - SeriesTimeline.TempoAt(junction, 0, t)), Is.LessThan(0.01), where);
+                            Assert.That(Math.Abs(SeriesTimeline.TempoAt(junction, 1, t + 5) - SeriesTimeline.TempoAt(junction, 1, t)), Is.LessThan(0.01), where);
                         }
 
                         // Both tempos stay in the range the music can bear, whatever the BPMs.
-                        foreach (double tempo in new[] { slots[0].EndTempo, slots[1].StartTempo })
+                        foreach (double tempo in new[] { junction[0].EndTempo, junction[1].StartTempo })
                             Assert.That(tempo, Is.InRange(BpmMatcher.MINIMUM_TEMPO, BpmMatcher.MAXIMUM_TEMPO), where);
 
                         // Volumes never leave 0-1, and at the first object of a part it is the only one heard at full volume.
-                        for (double t = 0; t < slots[1].EndTime; t += 50)
+                        for (double t = 0; t < junction[1].EndTime; t += 50)
                         {
                             for (int i = 0; i < 2; i++)
-                                Assert.That(SeriesTimeline.VolumeAt(slots, i, t), Is.InRange(0.0, 1.0), where);
+                                Assert.That(SeriesTimeline.VolumeAt(junction, i, t), Is.InRange(0.0, 1.0), where);
                         }
 
-                        Assert.That(SeriesTimeline.VolumeAt(slots, 1, slots[1].FirstObjectTime), Is.EqualTo(1).Within(0.001), where);
-                        Assert.That(SeriesTimeline.VolumeAt(slots, 0, slots[1].FirstObjectTime), Is.EqualTo(0).Within(0.001), where);
+                        Assert.That(SeriesTimeline.VolumeAt(junction, 1, junction[1].FirstObjectTime), Is.EqualTo(1).Within(0.001), where);
+                        Assert.That(SeriesTimeline.VolumeAt(junction, 0, junction[1].FirstObjectTime), Is.EqualTo(0).Within(0.001), where);
                     }
                 }
             }
