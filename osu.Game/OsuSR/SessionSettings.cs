@@ -115,7 +115,7 @@ namespace osu.Game.OsuSR
         /// The saved mods for <paramref name="ruleset"/>, without the ones it doesn't know (a mod removed or renamed since the setup was saved),
         /// which would otherwise reach the session as unusable mods.
         /// </summary>
-        public Mod[] ModsFor(Ruleset ruleset) => (Mods ?? new List<APIMod>()).Select(m => m.ToMod(ruleset)).Where(m => m is not UnknownMod).ToArray();
+        public Mod[] ModsFor(Ruleset ruleset) => Mods.Select(m => m.ToMod(ruleset)).Where(m => m is not UnknownMod).ToArray();
 
         public static SessionSettings Load(Storage storage, string file = DEFAULT_FILE)
         {
@@ -129,9 +129,7 @@ namespace osu.Game.OsuSR
                 using var stream = storage.GetStream(file);
                 using var reader = new System.IO.StreamReader(stream);
                 // Replace, not add to, the lists that have a default: otherwise the default skillset (Jumps) would come back every time the settings are loaded.
-                var settings = JsonConvert.DeserializeObject<SessionSettings>(reader.ReadToEnd(), new JsonSerializerSettings { ObjectCreationHandling = ObjectCreationHandling.Replace }) ?? new SessionSettings();
-                settings.Skillsets ??= new List<string>();
-                settings.Mods ??= new List<APIMod>();
+                var settings = JsonConvert.DeserializeObject<SessionSettings>(reader.ReadToEnd(), new JsonSerializerSettings { ObjectCreationHandling = ObjectCreationHandling.Replace, NullValueHandling = NullValueHandling.Ignore }) ?? new SessionSettings();
                 settings.Migrate();
                 settings.FileName = file;
                 return settings;

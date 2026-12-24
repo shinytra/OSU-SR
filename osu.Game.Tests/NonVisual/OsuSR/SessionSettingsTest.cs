@@ -48,14 +48,14 @@ namespace osu.Game.Tests.NonVisual.OsuSR
         }
 
         [Test]
-        public void TestNullListsInTheFileAreReplaced()
+        public void TestNullListsInTheFileKeepTheirDefaults()
         {
             using var storage = new TemporaryNativeStorage("osu-sr-settings-null");
             using (var writer = new System.IO.StreamWriter(storage.GetStorageForDirectory("osu-sr").CreateFileSafely(SessionSettings.DEFAULT_FILE)))
                 writer.Write("{\"Skillsets\": null, \"Mods\": null, \"MinimumStars\": 5}");
 
             var settings = SessionSettings.Load(storage);
-            Assert.That(settings.Skillsets, Is.Empty);
+            Assert.That(settings.Skillsets, Is.EqualTo(new SessionSettings().Skillsets));
             Assert.That(settings.Mods, Is.Empty);
             Assert.That(settings.MinimumStars, Is.EqualTo(5));
         }
