@@ -3,6 +3,7 @@
 
 using System.Linq;
 using NUnit.Framework;
+using osuTK.Input;
 using osu.Framework.Extensions;
 using osu.Framework.Screens;
 using osu.Game.Beatmaps;
@@ -74,6 +75,42 @@ namespace osu.Game.Tests.Visual.OsuSR
 
             AddStep("exit session", () => session.Exit());
             AddAssert("segment mod removed from selection", () => Game.SelectedMods.Value.OfType<OsuModSegment>(), () => Is.Empty);
+        }
+
+        [Test]
+        public void TestReplayAndSkipKeys()
+        {
+            AddStep("import beatmap", () => BeatmapImportHelper.LoadQuickOszIntoOsu(Game).WaitSafely());
+            AddStep("mark maps ranked", markRanked);
+
+            AddStep("enter jumps session", () => Game.ScreenStack.Push(session = new TrainingSession(new[] { Skillset.Jumps }, finder)));
+            AddUntilStep("wait for session", () => session.IsCurrentScreen());
+
+            AddStep("allow any star rating", () =>
+            {
+                session.MinimumStars.Value = 0;
+                session.MaximumStars.Value = 12;
+            });
+            AddStep("start", () => session.StartSession());
+
+            SegmentPlayer first = null!;
+            SegmentPlayer second = null!;
+
+            AddUntilStep("wait for segment player", () => (first = (Game.ScreenStack.CurrentScreen as SegmentPlayer)!) != null && first.CurrentGameplayTime > first.Segment.StartTime);
+
+            AddStep("press F4", () => InputManager.Key(Key.F4));
+            AddAssert("F4 was requested", () => first.Requested, () => Is.EqualTo(SegmentExit.Retry));
+            AddUntilStep("same section again", () => (second = (Game.ScreenStack.CurrentScreen as SegmentPlayer)!) != null && second != first);
+            AddAssert("same segment", () => second.Segment, () => Is.EqualTo(first.Segment));
+            AddAssert("nothing recorded, session goes on", () => session.Results, () => Is.Empty);
+
+            AddUntilStep("replayed player is running", () => second.CurrentGameplayTime > second.Segment.StartTime);
+            AddStep("press F7", () => InputManager.Key(Key.F7));
+            AddUntilStep("another player", () => Game.ScreenStack.CurrentScreen is SegmentPlayer next && next != second);
+            AddAssert("skipped part not recorded", () => session.Results, () => Is.Empty);
+
+            AddStep("quit segment", () => Game.ScreenStack.CurrentScreen.Exit());
+            AddUntilStep("back at session setup", () => session.IsCurrentScreen());
         }
 
         [Test]

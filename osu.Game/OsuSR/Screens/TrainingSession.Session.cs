@@ -158,13 +158,18 @@ namespace osu.Game.OsuSR.Screens
 
         /// <param name="working">The map to play.</param>
         /// <param name="segment">The segment to play.</param>
-        private void startSegment(WorkingBeatmap working, MapSegment segment)
+        /// <param name="isRetry">The same section again (F4): it doesn't count as a new part for the history.</param>
+        private void startSegment(WorkingBeatmap working, MapSegment segment, bool isRetry = false)
         {
+            currentWorking = working;
+            currentSegment = segment;
             currentBeatmapId = segment.BeatmapID;
             currentBpm = working.BeatmapInfo.BPM;
-            startedSkillsets.Add(segment.Skillset);
 
-            if (segment.BeatmapID is Guid played)
+            if (!isRetry)
+                startedSkillsets.Add(segment.Skillset);
+
+            if (!isRetry && segment.BeatmapID is Guid played)
                 playHistory.Add(played, segment);
 
             Ruleset.Value = osuRuleset;
@@ -180,7 +185,7 @@ namespace osu.Game.OsuSR.Screens
             var info = working.BeatmapInfo;
             statusText.Text = $"{segment.Skillset.GetDescription()}  ·  {info.Metadata.Artist} - {info.Metadata.Title} [{info.DifficultyName}] (passage {SkillsetWeights.SectionStars(segment):N2}★, map {info.StarRating:N2}★)"
                               + tagsText(segment.Skillset, info)
-                              + $"  ·  {formatTime(segment.FirstObjectTime)} – {formatTime(segment.EndTime)}";
+                              + $"  ·  {formatTime(segment.FirstObjectTime)} – {formatTime(segment.EndTime)}  ·  F4 rejouer, F7 passer";
 
             // Fade the next map's music in from just before the segment, so the transition is continuous.
             double previewStart = Math.Max(0, segment.StartTime - COUNTDOWN_DURATION);
