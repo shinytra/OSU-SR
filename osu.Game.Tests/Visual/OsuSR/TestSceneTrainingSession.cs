@@ -115,6 +115,32 @@ namespace osu.Game.Tests.Visual.OsuSR
         }
 
         [Test]
+        public void TestFinishedSessionIsRecordedInTheHistory()
+        {
+            AddStep("import beatmap", () => BeatmapImportHelper.LoadQuickOszIntoOsu(Game).WaitSafely());
+            AddStep("mark maps ranked", markRanked);
+
+            AddStep("enter jumps session", () => Game.ScreenStack.Push(session = new TrainingSession(new[] { Skillset.Jumps }, finder)));
+            AddUntilStep("wait for session", () => session.IsCurrentScreen());
+            AddAssert("no history yet", () => SessionHistory.Load(Game.Storage).Sessions, () => Is.Empty);
+
+            AddStep("allow any star rating", () =>
+            {
+                session.MinimumStars.Value = 0;
+                session.MaximumStars.Value = 12;
+            });
+            AddStep("start", () => session.StartSession());
+
+            AddUntilStep("one part played", () => session.Results.Count == 1);
+            AddUntilStep("second part starts", () => Game.ScreenStack.CurrentScreen is SegmentPlayer);
+            AddStep("quit", () => Game.ScreenStack.CurrentScreen.Exit());
+            AddUntilStep("back at session setup", () => session.IsCurrentScreen());
+
+            AddAssert("session recorded once", () => SessionHistory.Load(Game.Storage).Sessions, () => Has.Count.EqualTo(1));
+            AddAssert("with jumps", () => SessionHistory.Load(Game.Storage).LastOf(Skillset.Jumps)?.Parts, () => Is.EqualTo(1));
+        }
+
+        [Test]
         public void TestSeriesIsOneContinuousGameplay()
         {
             AddStep("import beatmap", () => BeatmapImportHelper.LoadQuickOszIntoOsu(Game).WaitSafely());
