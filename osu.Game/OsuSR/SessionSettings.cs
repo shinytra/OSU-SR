@@ -48,6 +48,7 @@ namespace osu.Game.OsuSR
         public bool InfiniteMode { get; set; }
         public bool IncludeUnknownStatus { get; set; }
         public bool AdaptiveDifficulty { get; set; }
+        public bool WarmUp { get; set; }
         public int SeriesLength { get; set; } = 5;
 
         /// <summary>WIP: the versus (P2P) section of the setup. Off by default.</summary>

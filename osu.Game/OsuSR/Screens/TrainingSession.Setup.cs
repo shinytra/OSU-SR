@@ -54,6 +54,7 @@ namespace osu.Game.OsuSR.Screens
             InfiniteMode.Value = settings.InfiniteMode;
             IncludeUnknownStatus.Value = settings.IncludeUnknownStatus;
             AdaptiveDifficulty.Value = settings.AdaptiveDifficulty;
+            WarmUpParts.Value = settings.WarmUp;
             SeriesLength.Value = settings.SeriesLength;
             MixMode.Value = settings.MixMode;
             LongStreams.Value = settings.LongStreams;
@@ -302,6 +303,12 @@ namespace osu.Game.OsuSR.Screens
                                                         Current = AdaptiveDifficulty,
                                                         Alpha = versusScreen ? 0 : 1, // both players play the same parts
                                                     },
+                                                    new SettingsCheckbox
+                                                    {
+                                                        LabelText = "Échauffement (les 3 premiers passages sont plus faciles, passage par passage)",
+                                                        Current = WarmUpParts,
+                                                        Alpha = versusScreen ? 0 : 1,
+                                                    },
                                                 },
                                             },
                                             versusHeader = section("Versus P2P (WIP)", "deux joueurs, même série, scores en direct", colours),
@@ -523,7 +530,7 @@ namespace osu.Game.OsuSR.Screens
             MaximumDuration.BindValueChanged(_ => saveSettings());
             SessionMinutes.BindValueChanged(_ => saveSettings());
 
-            foreach (var option in new[] { PreferTaggedMaps, MatchBpm, SeriesMode, InfiniteMode, IncludeUnknownStatus, AdaptiveDifficulty, LongStreams, VersusEnabled, VersusSendMissingMaps, VersusDraft })
+            foreach (var option in new[] { PreferTaggedMaps, MatchBpm, SeriesMode, InfiniteMode, IncludeUnknownStatus, AdaptiveDifficulty, WarmUpParts, LongStreams, VersusEnabled, VersusSendMissingMaps, VersusDraft })
                 option.BindValueChanged(_ => saveSettings());
 
             VersusModeSetting.BindValueChanged(v =>
@@ -689,6 +696,7 @@ namespace osu.Game.OsuSR.Screens
             settings.InfiniteMode = InfiniteMode.Value;
             settings.IncludeUnknownStatus = IncludeUnknownStatus.Value;
             settings.AdaptiveDifficulty = AdaptiveDifficulty.Value;
+            settings.WarmUp = WarmUpParts.Value;
             settings.SeriesLength = SeriesLength.Value;
             settings.MixMode = MixMode.Value;
             settings.LongStreams = LongStreams.Value;

@@ -89,6 +89,7 @@ namespace osu.Game.OsuSR.Screens
             InfiniteMode.Value = profile.InfiniteMode;
             IncludeUnknownStatus.Value = profile.IncludeUnknownStatus;
             AdaptiveDifficulty.Value = profile.AdaptiveDifficulty;
+            WarmUpParts.Value = profile.WarmUp;
             SeriesLength.Value = profile.SeriesLength;
             MixMode.Value = profile.MixMode;
             LongStreams.Value = profile.LongStreams;

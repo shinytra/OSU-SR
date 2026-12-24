@@ -140,6 +140,9 @@ namespace osu.Game.OsuSR.Screens
         /// <summary>In a series: makes the next parts easier when the player struggles and harder when they play them very well.</summary>
         public readonly BindableBool AdaptiveDifficulty = new BindableBool();
 
+        /// <summary>The first parts (passage par passage) are easier than the chosen range, see <see cref="OsuSR.WarmUp"/>.</summary>
+        public readonly BindableBool WarmUpParts = new BindableBool();
+
         /// <summary>How many segments a series lasts (unless it is infinite).</summary>
         public readonly BindableInt SeriesLength = new BindableInt(5) { MinValue = 1, MaxValue = 30 };
 

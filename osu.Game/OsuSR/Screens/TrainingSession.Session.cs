@@ -131,6 +131,13 @@ namespace osu.Game.OsuSR.Screens
             if (AdaptiveDifficulty.Value)
                 (min, max) = adaptiveStars.Shift(min, max);
 
+            // Warm-up: the first parts of the session are easier (single parts only, a series has its own start).
+            if (WarmUpParts.Value && !SeriesMode.Value)
+            {
+                (min, max) = OsuSR.WarmUp.Shift(min, max, startedSkillsets.Count);
+                (wantedMin, wantedMax) = OsuSR.WarmUp.Shift(wantedMin, wantedMax, startedSkillsets.Count);
+            }
+
             var skillsets = SelectedSkillsets;
             bool preferTagged = PreferTaggedMaps.Value;
             double? previousBpm = MatchBpm.Value ? currentBpm : null;
