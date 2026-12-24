@@ -24,12 +24,10 @@ namespace osu.Game.OsuSR.Screens
         /// </summary>
         public void StartSession() => startSession();
 
-<<<<<<< HEAD
         /// <summary>This session was added to the history already (stopping can happen more than once).</summary>
         private bool historyRecorded;
-=======
+
         private readonly AdaptiveStars adaptiveStars = new AdaptiveStars();
->>>>>>> origin/claude/adaptive-single-main
 
         private void startSession()
         {
