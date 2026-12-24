@@ -333,6 +333,9 @@ namespace osu.Game.OsuSR.Screens
             }
 
             results.Add(player.Result);
+
+            if (AdaptiveDifficulty.Value)
+                adaptiveStars.Update(player.Result.Accuracy);
             lastResultText.Text = $"Dernier passage : {player.Result.Accuracy:P2}, combo {player.Result.MaxCombo}x, score {player.Result.TotalScore:N0}  ·  {results.Count} passage(s), précision moyenne {results.Average(r => r.Accuracy):P2}";
 
             if (timeIsUp)
