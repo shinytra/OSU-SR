@@ -24,6 +24,8 @@ namespace osu.Game.OsuSR.Screens
         /// </summary>
         public void StartSession() => startSession();
 
+        private readonly AdaptiveStars adaptiveStars = new AdaptiveStars();
+
         private void startSession()
         {
             if (running || SelectedSkillsets.Length == 0)
@@ -42,6 +44,7 @@ namespace osu.Game.OsuSR.Screens
             results.Clear();
             startedSkillsets.Clear();
             playHistory.Clear();
+            adaptiveStars.Reset();
             currentBeatmapId = null;
             currentBpm = null;
             lastResultText.Text = string.Empty;
@@ -107,6 +110,12 @@ namespace osu.Game.OsuSR.Screens
         {
             double min = MinimumStars.Value;
             double max = MaximumStars.Value;
+            double wantedMin = min, wantedMax = max;
+
+            // Adaptive difficulty: the range follows how the last parts went (see AdaptiveStars). The range as chosen is the fallback if nothing is in the moved one.
+            if (AdaptiveDifficulty.Value)
+                (min, max) = adaptiveStars.Shift(min, max);
+
             var skillsets = SelectedSkillsets;
             bool preferTagged = PreferTaggedMaps.Value;
             double? previousBpm = MatchBpm.Value ? currentBpm : null;
@@ -117,7 +126,10 @@ namespace osu.Game.OsuSR.Screens
 
             return Task.Run(() =>
             {
-                var found = findNextSegment(loadPool(skillsets, min, max, preferTagged, IncludeUnknownStatus.Value), request, previousBpm, history, recent, cancellationToken);
+                var found = findNextSegment(loadPool(skillsets, min, max, preferTagged, IncludeUnknownStatus.Value), request with { MinimumStars = min, MaximumStars = max }, previousBpm, history, recent, cancellationToken);
+
+                if (found == null && (min != wantedMin || max != wantedMax))
+                    found = findNextSegment(loadPool(skillsets, wantedMin, wantedMax, preferTagged, IncludeUnknownStatus.Value), request, previousBpm, history, recent, cancellationToken);
 
                 if (found is not { } part)
                     return found;

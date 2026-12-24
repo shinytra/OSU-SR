@@ -108,6 +108,30 @@ namespace osu.Game.Tests.Visual.OsuSR
         }
 
         [Test]
+        public void TestAdaptiveDifficultyKeepsSinglePartsGoing()
+        {
+            AddStep("import beatmap", () => BeatmapImportHelper.LoadQuickOszIntoOsu(Game).WaitSafely());
+            AddStep("mark maps ranked", markRanked);
+
+            AddStep("enter jumps session", () => Game.ScreenStack.Push(session = new TrainingSession(new[] { Skillset.Jumps }, finder)));
+            AddUntilStep("wait for session", () => session.IsCurrentScreen());
+            AddStep("adaptive, any star rating", () =>
+            {
+                session.AdaptiveDifficulty.Value = true;
+                session.MinimumStars.Value = 0;
+                session.MaximumStars.Value = 12;
+            });
+            AddStep("start", () => session.StartSession());
+
+            // Nothing is played perfectly here, so the range moves down; it must still find parts in it (or fall back to the chosen range).
+            AddUntilStep("two parts recorded", () => session.Results.Count >= 2);
+            AddUntilStep("a third part starts", () => Game.ScreenStack.CurrentScreen is SegmentPlayer);
+            AddStep("quit", () => Game.ScreenStack.CurrentScreen.Exit());
+            AddUntilStep("back at session setup", () => session.IsCurrentScreen());
+            AddStep("exit session", () => session.Exit());
+        }
+
+        [Test]
         public void TestSeriesMusicFollowsAudioOffset()
         {
             AddStep("import beatmap", () => BeatmapImportHelper.LoadQuickOszIntoOsu(Game).WaitSafely());
