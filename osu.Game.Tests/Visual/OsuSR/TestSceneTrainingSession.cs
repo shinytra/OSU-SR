@@ -137,7 +137,7 @@ namespace osu.Game.Tests.Visual.OsuSR
 
             AddUntilStep("segment running", () => (player = (Game.ScreenStack.CurrentScreen as SegmentPlayer)!) != null && player.CurrentGameplayTime > player.Segment.FirstObjectTime - 200);
             AddStep("pause", () => player.Pause());
-            AddUntilStep("gameplay paused", () => player.ChildrenOfType<osu.Game.Screens.Play.GameplayClockContainer>().First().IsPaused.Value);
+            AddUntilStep("gameplay paused", () => player.ChildrenOfType<Screens.Play.GameplayClockContainer>().First().IsPaused.Value);
 
             double pausedAt = 0;
             AddStep("remember the time", () => pausedAt = player.CurrentGameplayTime);
