@@ -15,6 +15,7 @@ using osu.Framework.Screens;
 using osu.Game.Graphics;
 using osu.Game.Graphics.Containers;
 using osu.Game.Graphics.Sprites;
+using osu.Game.Graphics.UserInterface;
 using osu.Game.Graphics.UserInterfaceV2;
 using osu.Game.Online.API;
 using osu.Game.OsuSR.Versus;
@@ -177,6 +178,27 @@ namespace osu.Game.OsuSR.Screens
                                                 RelativeSizeAxes = Axes.X,
                                                 Text = "Commencer",
                                                 Action = startPressed,
+                                            },
+                                            // OSU SR: named setups, to start a routine in one click.
+                                            section("Profils", "réglages nommés, à relancer en un clic", colours, collapsible: true),
+                                            profileNameBox = new OsuTextBox
+                                            {
+                                                RelativeSizeAxes = Axes.X,
+                                                Height = 32,
+                                                PlaceholderText = "Nom du profil",
+                                            },
+                                            new RoundedButton
+                                            {
+                                                RelativeSizeAxes = Axes.X,
+                                                Text = "Sauver le réglage actuel sous ce nom",
+                                                Action = saveProfile,
+                                            },
+                                            profilesFlow = new FillFlowContainer
+                                            {
+                                                RelativeSizeAxes = Axes.X,
+                                                AutoSizeAxes = Axes.Y,
+                                                Direction = FillDirection.Vertical,
+                                                Spacing = new Vector2(0, 5),
                                             },
                                             section("Durée", "d'un passage et de la session", colours, collapsible: true),
                                             new SettingsSlider<double>
@@ -444,6 +466,7 @@ namespace osu.Game.OsuSR.Screens
             // The options of a series only matter in series mode.
             SeriesMode.BindValueChanged(v => seriesOptions.Alpha = v.NewValue ? 1 : 0.4f, true);
             SelectedMods.BindValueChanged(_ => modsChanged(), true);
+            refreshProfiles();
 
             MinimumStars.BindValueChanged(_ => saveSettings());
             MaximumStars.BindValueChanged(_ => saveSettings());
