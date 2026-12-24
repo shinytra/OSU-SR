@@ -21,7 +21,6 @@ using osu.Game.OsuSR.Versus;
 using osu.Game.Overlays.Mods;
 using osu.Game.Overlays.Settings;
 using osu.Game.Rulesets.Mods;
-using osu.Game.Scoring;
 using osuTK;
 
 namespace osu.Game.OsuSR.Screens
