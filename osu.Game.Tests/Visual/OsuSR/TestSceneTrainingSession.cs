@@ -1,9 +1,14 @@
 // Copyright (c) ppy Pty Ltd <contact@ppy.sh>. Licensed under the MIT Licence.
 // See the LICENCE file in the repository root for full licence text.
 
+using System;
 using System.Linq;
 using NUnit.Framework;
 using osu.Framework.Extensions;
+using osu.Framework.Graphics;
+using osu.Framework.Testing;
+using osu.Game.Graphics.UserInterface;
+using osu.Game.Graphics.UserInterfaceV2;
 using osu.Framework.Screens;
 using osu.Game.Beatmaps;
 using osu.Game.Configuration;
@@ -191,6 +196,41 @@ namespace osu.Game.Tests.Visual.OsuSR
             AddWaitStep("wait a bit", 5);
             AddAssert("still at session", () => session.IsCurrentScreen());
             AddAssert("no player", () => Game.ScreenStack.CurrentScreen, () => Is.Not.InstanceOf<SegmentPlayer>());
+        }
+
+        [Test]
+        public void TestProfileIsSavedAndRestored()
+        {
+            AddStep("enter session", () => Game.ScreenStack.Push(session = new TrainingSession(new[] { Skillset.Jumps }, finder)));
+            AddUntilStep("wait for session", () => session.IsCurrentScreen() && session.IsLoaded);
+
+            AddStep("set 5-7 stars", () =>
+            {
+                session.MinimumStars.Value = 5;
+                session.MaximumStars.Value = 7;
+            });
+            AddStep("name the profile", () => session.ChildrenOfType<OsuTextBox>().First(t => t.PlaceholderText == "Nom du profil").Text = "routine test");
+            AddStep("save it", () => session.ChildrenOfType<RoundedButton>().First(b => b.Text.ToString().StartsWith("Sauver le réglage", StringComparison.Ordinal)).TriggerClick());
+            AddAssert("profile listed", () => SessionProfiles.List(Game.Storage), () => Has.Member("routine test"));
+            AddUntilStep("profile button shown", () => session.ChildrenOfType<RoundedButton>().Any(b => b.Text.ToString() == "routine test"));
+
+            AddStep("change the range", () =>
+            {
+                session.MinimumStars.Value = 1;
+                session.MaximumStars.Value = 2;
+            });
+            AddStep("load the profile", () => session.ChildrenOfType<RoundedButton>().First(b => b.Text.ToString() == "routine test").TriggerClick());
+            AddAssert("range restored", () => (session.MinimumStars.Value, session.MaximumStars.Value), () => Is.EqualTo((5.0, 7.0)));
+
+            AddStep("delete it", () =>
+            {
+                var load = session.ChildrenOfType<RoundedButton>().First(b => b.Text.ToString() == "routine test");
+                var row = load.FindClosestParent<osu.Framework.Graphics.Containers.GridContainer>()!;
+                row.ChildrenOfType<RoundedButton>().First(b => b.Text.ToString() == "×").TriggerClick();
+            });
+            AddAssert("profile gone", () => SessionProfiles.List(Game.Storage), () => Has.No.Member("routine test"));
+
+            AddStep("exit session", () => session.Exit());
         }
     }
 }
