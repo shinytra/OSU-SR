@@ -41,7 +41,6 @@ namespace osu.Game.OsuSR.Screens
 
         private readonly SegmentCache cache;
         private readonly ISkillsetSegmentFinder finder;
-        private readonly IReadOnlyDictionary<Skillset, double> adjustments;
         private readonly bool includeUnknown;
 
         [Resolved]
@@ -74,11 +73,15 @@ namespace osu.Game.OsuSR.Screens
         private LibraryMap? selected;
         private int filterVersion;
 
-        public MapIndexScreen(SegmentCache cache, ISkillsetSegmentFinder finder, IReadOnlyDictionary<Skillset, double> adjustments, bool includeUnknown)
+        /// <summary>What the session asks for: each section shows whether it would be played for it, and why. Every skillset when none is ticked.</summary>
+        private readonly SectionRequest request;
+
+        public MapIndexScreen(SegmentCache cache, ISkillsetSegmentFinder finder, bool includeUnknown, SectionRequest? request = null)
         {
+            this.request = request?.Skillsets.Count > 0 ? request : new SectionRequest(SkillsetCombinations.MENU_ORDER, SkillsetMixMode.Alternate, false);
+
             this.cache = cache;
             this.finder = finder;
-            this.adjustments = adjustments;
             this.includeUnknown = includeUnknown;
         }
 
@@ -301,7 +304,7 @@ namespace osu.Game.OsuSR.Screens
         }
 
         private bool hasIndexedSections(LibraryMap map)
-            => cache.Overrides.HasOverrides(map.Hash) || Enum.GetValues<Skillset>().Any(s => cache.TryGet(map.Hash, s, adjustments.GetValueOrDefault(s), out var found) && found.Count > 0);
+            => cache.Overrides.HasOverrides(map.Hash) || Enum.GetValues<Skillset>().Any(s => cache.TryGet(map.Hash, s, out var found) && found.Count > 0);
 
         private void changePage(int delta)
         {
@@ -339,7 +342,7 @@ namespace osu.Game.OsuSR.Screens
 
             foreach (var skillset in Enum.GetValues<Skillset>())
             {
-                if (cache.TryGet(map.Hash, skillset, adjustments.GetValueOrDefault(skillset), out var segments))
+                if (cache.TryGet(map.Hash, skillset, out var segments))
                     found.AddRange(segments);
             }
 
@@ -515,6 +518,13 @@ namespace osu.Game.OsuSR.Screens
                             {
                                 Text = $"{state} · {details}",
                                 Font = OsuFont.Default.With(size: 14),
+                            },
+                            // OSU SR: why this section is played with what is ticked in the session, or why it isn't.
+                            new OsuSpriteText
+                            {
+                                Text = $"Avec tes réglages : {(entry.IsExcluded ? "pas jouée, tu l'as exclue" : SectionFit.Of(shown, screen.request).Describe())}",
+                                Font = OsuFont.Default.With(size: 13),
+                                Alpha = 0.7f,
                             },
                             new FillFlowContainer
                             {

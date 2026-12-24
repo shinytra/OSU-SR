@@ -122,6 +122,9 @@ namespace osu.Game.Rulesets.Osu.Difficulty.Preprocessing
         /// </summary>
         public double? NormalisedVectorAngle { get; private set; }
 
+        // OSU SR: what the evaluators gave for this object (see EvaluatedOnce).
+        internal readonly OsuSR.EvaluatedOnce.Values Evaluated = new OsuSR.EvaluatedOnce.Values();
+
         /// <summary>
         /// Selective bonus for maps with higher circle size.
         /// </summary>

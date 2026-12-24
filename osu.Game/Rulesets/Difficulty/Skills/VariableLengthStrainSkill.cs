@@ -216,7 +216,8 @@ namespace osu.Game.Rulesets.Difficulty.Skills
         /// Returns a live enumerable of the peak strains for each <see cref="MaxSectionLength"/> section of the beatmap,
         /// including the peak of the current section.
         /// </summary>
-        public IEnumerable<StrainPeak> GetCurrentStrainPeaks()
+        // OSU SR: virtual, so a part of a map can be rated as if it went on (SectionDifficultyCalculator).
+        public virtual IEnumerable<StrainPeak> GetCurrentStrainPeaks()
         {
             if (finalPeak == null)
             {

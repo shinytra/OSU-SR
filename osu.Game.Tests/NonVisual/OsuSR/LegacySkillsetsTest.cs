@@ -70,12 +70,12 @@ namespace osu.Game.Tests.NonVisual.OsuSR
             // A version 5 entry with removed skillsets (flow aim's name as a key, stamina's number as a value), and a current entry next to it.
             const string old_segment = "{\"Skillset\":10,\"StartTime\":0,\"FirstObjectTime\":1000,\"EndTime\":9000,\"ObjectCount\":40,\"Scores\":{\"FlowAim\":1,\"Stamina\":2}}";
             const string current_segment = "{\"Skillset\":0,\"StartTime\":0,\"FirstObjectTime\":1000,\"EndTime\":9000,\"ObjectCount\":40,\"StarRating\":5.5,\"Scores\":{\"Jumps\":1}}";
-            write(storage, "segment-cache.json", $"{{\"5|abc|10|0.00|\":[{old_segment}],\"{SegmentCache.VERSION}|abc|0|0.00|\":[{current_segment}]}}");
+            write(storage, "segment-cache.json", $"{{\"5|abc|10|\":[{old_segment}],\"{SegmentCache.VERSION}|abc|0|\":[{current_segment}]}}");
 
             var cache = new SegmentCache(storage);
 
             Assert.That(cache.Count, Is.EqualTo(1));
-            Assert.That(cache.TryGet("abc", Skillset.Jumps, 0, out var jumps), Is.True);
+            Assert.That(cache.TryGet("abc", Skillset.Jumps, out var jumps), Is.True);
             Assert.That(jumps.Single().StarRating, Is.EqualTo(5.5));
         }
 
@@ -86,12 +86,12 @@ namespace osu.Game.Tests.NonVisual.OsuSR
 
             const string good = "{\"Skillset\":0,\"StartTime\":0,\"FirstObjectTime\":1000,\"EndTime\":9000,\"ObjectCount\":40,\"Scores\":{\"Jumps\":1}}";
             const string bad = "{\"Skillset\":\"NotASkillset\",\"StartTime\":0,\"FirstObjectTime\":1000,\"EndTime\":9000,\"ObjectCount\":40,\"Scores\":{}}";
-            write(storage, "segment-cache.json", $"{{\"{SegmentCache.VERSION}|a|0|0.00|\":[{good}],\"{SegmentCache.VERSION}|b|0|0.00|\":[{bad}]}}");
+            write(storage, "segment-cache.json", $"{{\"{SegmentCache.VERSION}|a|0|\":[{good}],\"{SegmentCache.VERSION}|b|0|\":[{bad}]}}");
 
             var cache = new SegmentCache(storage);
 
-            Assert.That(cache.TryGet("a", Skillset.Jumps, 0, out _), Is.True);
-            Assert.That(cache.TryGet("b", Skillset.Jumps, 0, out _), Is.False);
+            Assert.That(cache.TryGet("a", Skillset.Jumps, out _), Is.True);
+            Assert.That(cache.TryGet("b", Skillset.Jumps, out _), Is.False);
         }
 
         [Test]

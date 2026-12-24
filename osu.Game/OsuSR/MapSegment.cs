@@ -31,8 +31,8 @@ namespace osu.Game.OsuSR
         public required int ObjectCount { get; init; }
 
         /// <summary>
-        /// Star rating of the segment alone (the map with everything else removed), when it was calculated.
-        /// It is usually lower than the map's own, since a short part has fewer difficult notes to add up.
+        /// Star rating of the segment, when it was calculated, on the scale of whole maps: the one of a map made of the segment's notes, going on like that.
+        /// The hardest part of a map is rated about like the map, and never more than slightly above it.
         /// </summary>
         public double? StarRating { get; init; }
 
@@ -93,6 +93,12 @@ namespace osu.Game.OsuSR
         public double Score => Scores[Skillset];
 
         public double Duration => EndTime - StartTime;
+
+        /// <summary>
+        /// Whether another segment of the same map is the same physical section: the same first and last objects, whatever skillsets the two were found for
+        /// (a section of spaced streams is often found as a section of streams too).
+        /// </summary>
+        public bool IsSameSection(MapSegment other) => Math.Abs(FirstObjectTime - other.FirstObjectTime) < 1 && Math.Abs(EndTime - other.EndTime) < 1;
 
         public override string ToString() => $"{Skillset}{(Long ? " (long)" : string.Empty)}{(Mixed ? " (mixed)" : string.Empty)} {StartTime:N0}-{EndTime:N0}ms ({ObjectCount} objects, score {Score:N2}, purity {Purity:P0}{(StarRating is double stars ? $", {stars:N2}★" : string.Empty)})";
     }

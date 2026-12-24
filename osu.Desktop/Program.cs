@@ -23,7 +23,9 @@ namespace osu.Desktop
 #if DEBUG
         private const string base_game_name = @"osu-development";
 #else
-        private const string base_game_name = @"osu";
+        // OSU SR: a Release build of this fork has its own data folder. With upstream's "osu" it opened (and, being older than the installed lazer, set aside)
+        // the player's real osu!lazer database. Debug builds keep "osu-development".
+        private const string base_game_name = @"osu-sr";
 #endif
 
         private static LegacyTcpIpcProvider? legacyIpc;

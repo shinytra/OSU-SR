@@ -62,7 +62,7 @@ namespace osu.Game.Rulesets.Osu.Tests.OsuSR
             Assert.That(segments, Has.Count.LessThanOrEqualTo(3));
             Assert.That(segments.Select(s => s.Score), Is.Ordered.Descending);
 
-            double mapEnd = profile.Objects.Max(o => o.GetEndTime());
+            double mapEnd = profile.Objects.Max(o => o.EndTime);
 
             foreach (var segment in segments)
             {
@@ -131,6 +131,146 @@ namespace osu.Game.Rulesets.Osu.Tests.OsuSR
                 Assert.That(stars, Is.GreaterThan(0));
                 Assert.That(stars, Is.LessThan(mapStars));
             }
+        }
+
+        /// <summary>Easy 1/1 notes, a hard stream, easy notes again.</summary>
+        private static List<HitObject> easyMapWithAStream(int streamNotes)
+        {
+            var objects = squareJumps(0, 60, beat).ToList();
+            objects.AddRange(stream(60 * beat, streamNotes, 60));
+            objects.AddRange(squareJumps(60 * beat + streamNotes * beat / 4, 60, beat));
+            return objects;
+        }
+
+        private static double mapStarsOf(IWorkingBeatmap beatmap, params Mod[] mods) => new OsuDifficultyCalculator(new OsuRuleset().RulesetInfo, beatmap).Calculate(mods).StarRating;
+
+        [Test]
+        public void TestHardestPartIsRatedLikeItsMap([Values(130, 180, 240)] int streamNotes, [Values] bool doubleTime)
+        {
+            var mods = doubleTime ? new Mod[] { new OsuModDoubleTime() } : Array.Empty<Mod>();
+            var beatmap = createBeatmap(easyMapWithAStream(streamNotes));
+            var withMods = new SkillsetSegmentFinder { Mods = mods };
+            double mapStars = mapStarsOf(beatmap, mods);
+            // (With double time, the 1/4 at 270 BPM is a stream all the same.)
+            var streams = withMods.FindRefinedSegments(beatmap, new[] { Skillset.Streams }, 1)[Skillset.Streams].Where(p => !p.Mixed).ToList();
+
+            Assert.That(streams, Is.Not.Empty);
+
+            foreach (var segment in streams)
+            {
+                TestContext.Out.WriteLine($"{segment} (map {mapStars:N2}★)");
+                Assert.That(segment.StarRating / mapStars, Is.InRange(0.9, 1.05));
+            }
+        }
+
+        [Test]
+        public void TestLengthOfAPartBarelyChangesItsStars()
+        {
+            // The same stream for 50 s: 8, 10, 20 and 30 s of it are as hard as the map.
+            var beatmap = createBeatmap(stream(0, 600, 60));
+            double mapStars = mapStarsOf(beatmap);
+
+            foreach (double length in new[] { 8_000.0, 10_000, 20_000, 30_000 })
+            {
+                double stars = finder.CalculateStarRating(beatmap, segmentOf(8_000, 10_000, 10_000 + length));
+                Assert.That(stars / mapStars, Is.EqualTo(1).Within(0.03), $"{length} ms");
+            }
+        }
+
+        [Test]
+        public void TestAFewNotesAreNotRatedAsALongStream()
+        {
+            var beatmap = createBeatmap(stream(0, 600, 60));
+            double twoSeconds = finder.CalculateStarRating(beatmap, segmentOf(8_000, 10_000, 12_000));
+            double tenSeconds = finder.CalculateStarRating(beatmap, segmentOf(8_000, 10_000, 20_000));
+
+            Assert.That(twoSeconds, Is.GreaterThan(0).And.LessThan(tenSeconds * 0.97));
+        }
+
+        [Test]
+        public void TestStarsDoNotDependOnWhatIsBeforeThePart()
+        {
+            // The same easy jumps after a hard stream, and after easy jumps, in maps as hard as each other.
+            double start = 60 * beat;
+            var afterStream = stream(0, 240, 60).Concat(squareJumps(start, 30, beat)).ToList();
+            var afterJumps = squareJumps(0, 90, beat).Concat(stream(100 * beat, 240, 60)).ToList();
+            var part = segmentOf(start - 1_000, start, start + 29 * beat);
+
+            double first = finder.CalculateStarRating(createBeatmap(afterStream), part);
+            double second = finder.CalculateStarRating(createBeatmap(afterJumps), part);
+
+            Assert.That(first, Is.EqualTo(second).Within(second * 0.05));
+            Assert.That(first, Is.LessThan(mapStarsOf(createBeatmap(afterStream)) * 0.7));
+        }
+
+        [Test]
+        public void TestStarsFollowDifficulty()
+        {
+            // Three streams of a map, each spaced wider than the one before.
+            var objects = new List<HitObject>();
+            float[] spacings = new[] { 20f, 50f, 80f };
+
+            for (int i = 0; i < 3; i++)
+                objects.AddRange(stream(i * 60 * beat, 160, spacings[i]));
+
+            var beatmap = createBeatmap(objects);
+            var stars = Enumerable.Range(0, 3).Select(i => finder.CalculateStarRating(beatmap, segmentOf(0, i * 60 * beat + beat, i * 60 * beat + 40 * beat))).ToList();
+
+            Assert.That(stars, Is.Ordered.Ascending);
+            Assert.That(stars[0], Is.LessThan(stars[2] * 0.9));
+        }
+
+        [Test]
+        public void TestStarsAboveTheMapAreSqueezedInOrder()
+        {
+            Assert.That(SkillsetSegmentFinder.BoundToMap(4, 5), Is.EqualTo(4));
+            Assert.That(SkillsetSegmentFinder.BoundToMap(5, 5), Is.EqualTo(5));
+
+            var bounded = new[] { 5, 5.1, 5.3, 5.6, 6 }.Select(s => SkillsetSegmentFinder.BoundToMap(s, 5)).ToList();
+            Assert.That(bounded, Is.Ordered.Ascending);
+            Assert.That(bounded.Distinct().Count(), Is.EqualTo(bounded.Count));
+            Assert.That(bounded.Last(), Is.LessThan(5 * (1 + SkillsetSegmentFinder.MAXIMUM_ABOVE_MAP)));
+        }
+
+        [Test]
+        public void TestLabelStarsAreOnTheScaleOfThePart()
+        {
+            // The stream is all there is in its part: its label is rated like the part. The rating of one skillset never goes far above the whole part's.
+            foreach (var beatmap in new[] { createBeatmap(easyMapWithAStream(180)), GetBeatmap("801165") })
+            {
+                foreach (var segment in finder.FindRefinedSegments(beatmap, Enum.GetValues<Skillset>(), 3).Values.SelectMany(l => l).Where(p => p.LabelStars != null))
+                {
+                    foreach (var (skillset, stars) in segment.LabelStars!)
+                    {
+                        double raw = stars / finder.Weights[skillset];
+                        Assert.That(raw, Is.LessThanOrEqualTo(segment.StarRating!.Value * 1.1), $"{segment} {skillset}");
+
+                        if (segment.Shares[skillset] >= 0.999)
+                            Assert.That(raw, Is.EqualTo(segment.StarRating).Within(1e-9));
+                    }
+                }
+            }
+        }
+
+        [Test]
+        public void TestSameSectionForSeveralSkillsets()
+        {
+            // A wide stream is a streams section and a spaced streams one: the same section, rated the same, each with the purity of its own skillset.
+            var found = finder.FindRefinedSegments(createBeatmap(stream(0, 97, 110)), new[] { Skillset.Streams, Skillset.SpacedStreams }, 3);
+            var streams = found[Skillset.Streams];
+            var same = found[Skillset.SpacedStreams].Where(p => streams.Any(p.IsSameSection)).ToList();
+
+            Assert.That(same, Is.Not.Empty);
+
+            foreach (var spaced in same)
+                Assert.That(streams.First(spaced.IsSameSection).StarRating, Is.EqualTo(spaced.StarRating));
+
+            // Long ones too (their purity was the share of their 33+ note streams).
+            var longer = finder.FindRefinedSegments(createBeatmap(stream(0, 300, 110)), new[] { Skillset.Streams, Skillset.SpacedStreams }, 3);
+            Assert.That(longer[Skillset.Streams].Any(p => p.Long));
+
+            foreach (var segment in found.Values.Concat(longer.Values).SelectMany(l => l))
+                Assert.That(segment.Purity, Is.EqualTo(segment.Shares[segment.Skillset]).Within(1e-3), segment.ToString());
         }
 
         [Test]
@@ -744,28 +884,6 @@ namespace osu.Game.Rulesets.Osu.Tests.OsuSR
         }
 
         [Test]
-        public void TestPurityAdjustmentsMakeSegmentsStricter()
-        {
-            var beatmap = GetBeatmap("801165");
-            var profile = finder.Analyse(beatmap);
-            var strict = new SkillsetSegmentFinder { PurityAdjustments = new Dictionary<Skillset, double> { [Skillset.Alt] = 0.2 } };
-
-            var normalSegments = finder.FindSegments(profile, Skillset.Alt, maxSegments: int.MaxValue);
-            var strictSegments = strict.FindSegments(profile, Skillset.Alt, maxSegments: int.MaxValue);
-
-            double minimum = SkillsetSegmentFinder.DefaultMinimumPurity(Skillset.Alt) + 0.2;
-
-            Assert.That(normalSegments, Is.Not.Empty);
-            Assert.That(strictSegments.Count, Is.LessThanOrEqualTo(normalSegments.Count));
-            Assert.That(strictSegments.All(s => s.Purity >= minimum));
-
-            // A skillset without adjustment is unaffected.
-            var strictJumps = strict.FindSegments(profile, Skillset.Jumps, maxSegments: 3).Select(s => s.StartTime);
-            var normalJumps = finder.FindSegments(profile, Skillset.Jumps, maxSegments: 3).Select(s => s.StartTime);
-            Assert.That(strictJumps, Is.EqualTo(normalJumps));
-        }
-
-        [Test]
         public void TestStackedNotesOverlap()
         {
             var notes = finder.Analyse(createBeatmap(stackedNotes(0, 60))).Notes;
@@ -904,7 +1022,7 @@ namespace osu.Game.Rulesets.Osu.Tests.OsuSR
                 if (segment.FirstObjectTime > profile.Objects[0].StartTime)
                     Assert.That(offBar(segment.FirstObjectTime), Is.EqualTo(0).Within(1));
 
-                if (segment.EndTime < profile.Objects[^1].GetEndTime())
+                if (segment.EndTime < profile.Objects[^1].EndTime)
                     Assert.That(offBar(segment.EndTime), Is.EqualTo(0).Within(1));
 
                 // Playback starts on a bar line too, with a lead-in of at least 1.5 s, so the music is in phase with the notes.
@@ -943,7 +1061,7 @@ namespace osu.Game.Rulesets.Osu.Tests.OsuSR
             };
 
             // (Purity is not what this checks: let any build-up and follow-up through.)
-            var extended = new SkillsetSegmentFinder { MinimumPurity = 0, ExtensionMaxPurityLoss = 1, PlayedMinimumShare = 0, SignificantShare = 2 }.ExtendSegment(beatmap, hard, 12_000, 5_000);
+            var extended = new SkillsetSegmentFinder { MinimumPurity = 0, ExtensionMaxPurityLoss = 1, ExtensionMaxMarginLoss = 1, PlayedMinimumShare = 0, SignificantShare = 2 }.ExtendSegment(beatmap, hard, 12_000, 5_000);
 
             // The build-up right before the hard part is included, the notes before the break are not.
             Assert.That(extended.FirstObjectTime, Is.EqualTo(20_000).Within(1));
@@ -979,7 +1097,7 @@ namespace osu.Game.Rulesets.Osu.Tests.OsuSR
             };
 
             var strict = new SkillsetSegmentFinder { MinimumPurity = 0.8, SignificantShare = 2 }.ExtendSegment(beatmap, hard, 12_000, 5_000);
-            var loose = new SkillsetSegmentFinder { MinimumPurity = 0, ExtensionMaxPurityLoss = 1, PlayedMinimumShare = 0, SignificantShare = 2 }.ExtendSegment(beatmap, hard, 12_000, 5_000);
+            var loose = new SkillsetSegmentFinder { MinimumPurity = 0, ExtensionMaxPurityLoss = 1, ExtensionMaxMarginLoss = 1, PlayedMinimumShare = 0, SignificantShare = 2 }.ExtendSegment(beatmap, hard, 12_000, 5_000);
 
             Assert.That(strict.Purity, Is.GreaterThanOrEqualTo(0.8));
             Assert.That(strict.ObjectCount, Is.LessThan(loose.ObjectCount));
@@ -1010,7 +1128,7 @@ namespace osu.Game.Rulesets.Osu.Tests.OsuSR
 
             Assert.That(extended.ObjectCount, Is.GreaterThan(40));
             // Whatever the skillset's minimum purity and the loss allowed, what is played stays mostly the skillset.
-            var majority = new SkillsetSegmentFinder { MinimumPurity = 0, ExtensionMaxPurityLoss = 1 }.ExtendSegment(beatmap, hard, 12_000, 5_000);
+            var majority = new SkillsetSegmentFinder { MinimumPurity = 0, ExtensionMaxPurityLoss = 1, ExtensionMaxMarginLoss = 1 }.ExtendSegment(beatmap, hard, 12_000, 5_000);
             Assert.That(majority.ObjectCount, Is.GreaterThan(extended.ObjectCount));
             Assert.That(majority.Purity, Is.GreaterThanOrEqualTo(SkillsetCombinations.PLAYED_MIN_SHARE));
 
@@ -1020,32 +1138,163 @@ namespace osu.Game.Rulesets.Osu.Tests.OsuSR
         }
 
         [Test]
-        public void TestSegmentEdgesAreTheSkillsetsNotes()
+        public void TestEasyNotesOfASkillsetDoNotMakeAPartOfIt()
         {
-            // 5-note bursts a beat and a half apart, with a lone burst far before them, among 1/2 notes: the part is cut around the bursts.
+            // 22 small jumps, then 10 stream notes: more than two notes out of three are jumps.
+            IWorkingBeatmap withStreams(float spacing)
+            {
+                var objects = new List<HitObject>();
+
+                for (int i = 0; i < 12; i++)
+                {
+                    double start = i * 14 * beat;
+                    objects.AddRange(Enumerable.Range(0, 22).Select(k => circle(start + k * beat / 2, new Vector2(100 + k % 2 * 80, 100 + k * 3))));
+                    objects.AddRange(stream(start + 11 * beat, 10, spacing));
+                }
+
+                return createBeatmap(objects);
+            }
+
+            // The streams are easy: jumps parts.
+            var easy = finder.Analyse(withStreams(10));
+            var parts = finder.FindSegments(easy, Skillset.Jumps);
+            Assert.That(parts, Is.Not.Empty);
+
+            foreach (var part in parts)
+                Assert.That(Math.Min(part.Purity, SkillsetSegmentFinder.WeightedShareOf(easy, part)), Is.GreaterThanOrEqualTo(SkillsetSegmentFinder.DefaultMinimumPurity(Skillset.Jumps)));
+
+            // They are widely spaced and much harder than the jumps: as many jumps, but they are not what is hard.
+            var hard = finder.Analyse(withStreams(130));
+            Assert.That((double)hard.Notes.Count(n => n.Pattern.HasFlag(NotePattern.Jump)) / hard.Notes.Count, Is.GreaterThan(SkillsetSegmentFinder.DefaultMinimumPurity(Skillset.Jumps)));
+            Assert.That(finder.FindSegments(hard, Skillset.Jumps), Is.Empty);
+        }
+
+        [TestCase("801165")]
+        [TestCase("1124896")]
+        [TestCase("2593923")]
+        [TestCase("1341554")]
+        public void TestWhatIsPlayedKeepsTheMinimumPurity(string name)
+        {
+            // As found (edges on bar lines), and with a build-up and a follow-up.
+            var beatmap = GetBeatmap(name);
+            var profile = finder.Analyse(beatmap);
+
+            foreach (var skillset in Enum.GetValues<Skillset>())
+            {
+                double floor = SkillsetSegmentFinder.DefaultMinimumPurity(skillset);
+
+                foreach (var segment in finder.FindSegments(profile, skillset))
+                {
+                    Assert.That(segment.Purity, Is.GreaterThanOrEqualTo(floor), segment.ToString());
+                    Assert.That(SkillsetSegmentFinder.WeightedShareOf(profile, segment), Is.GreaterThanOrEqualTo(floor), segment.ToString());
+
+                    // A part loses at most half of its margin to them.
+                    var extended = finder.ExtendSegment(beatmap, segment, 8_000, 3_000);
+                    Assert.That(extended.Purity, Is.GreaterThanOrEqualTo((segment.Purity + floor) / 2 - 1e-9), $"{segment} -> {extended}");
+                    Assert.That(SkillsetSegmentFinder.WeightedShareOf(profile, extended), Is.GreaterThanOrEqualTo(floor), $"{segment} -> {extended}");
+                }
+            }
+        }
+
+        [Test]
+        public void TestSegmentStartsAndEndsWhereItsPatternDoes()
+        {
+            // 5-note bursts a beat and a half apart, with a lone burst far before them, among 1/2 notes: the part goes from the first bar of bursts to the last one.
             var objects = new List<HitObject>();
             objects.AddRange(squareJumps(0, 4, beat));
             objects.AddRange(stream(4 * beat, 3, spacing: 20));
-            objects.AddRange(line(5 * beat, beat / 2, Enumerable.Repeat(40f, 14)));
+            objects.AddRange(line(5 * beat, beat / 2, Enumerable.Repeat(40f, 21)));
 
             for (int i = 0; i < 12; i++)
-                objects.AddRange(stream(13 * beat + i * 2.5 * beat, 5, spacing: 20).Concat(new[] { circle(13 * beat + i * 2.5 * beat + 1.75 * beat, new Vector2(300, 300)) }));
+                objects.AddRange(stream(16 * beat + i * 2.5 * beat, 5, spacing: 20).Concat(new[] { circle(16 * beat + i * 2.5 * beat + 1.75 * beat, new Vector2(300, 300)) }));
 
-            objects.AddRange(line(13 * beat + 30 * beat, beat / 2, Enumerable.Repeat(40f, 30)));
+            objects.AddRange(line(16 * beat + 30 * beat, beat / 2, Enumerable.Repeat(40f, 30)));
 
-            var profile = new SkillsetSegmentFinder { SnapToBars = false }.Analyse(createBeatmap(objects));
-            var segments = new SkillsetSegmentFinder { SnapToBars = false }.FindSegments(profile, Skillset.Bursts, 1);
+            var profile = finder.Analyse(createBeatmap(objects));
+            var segment = finder.FindSegments(profile, Skillset.Bursts, 1).Single();
 
-            Assert.That(segments, Is.Not.Empty);
-            var segment = segments[0];
-
-            int first = profile.Objects.ToList().FindIndex(o => o.StartTime >= segment.FirstObjectTime - 0.5);
-            int last = profile.Objects.ToList().FindLastIndex(o => o.GetEndTime() <= segment.EndTime + 0.5);
-
-            Assert.That(profile.Notes[first].Pattern.HasFlag(NotePattern.Burst), segment.ToString());
-            Assert.That(profile.Notes[last].Pattern.HasFlag(NotePattern.Burst), segment.ToString());
-            Assert.That(segment.FirstObjectTime, Is.GreaterThanOrEqualTo(13 * beat - 1), "the lone burst before the 1/2 notes is cut");
+            Assert.That(segment.FirstObjectTime, Is.EqualTo(16 * beat).Within(1), segment.ToString());
+            // (The bursts stop in the middle of a bar.)
+            Assert.That(segment.EndTime, Is.InRange(42 * beat, 48 * beat), segment.ToString());
             Assert.That(segment.Purity, Is.EqualTo(segment.Shares[Skillset.Bursts]).Within(1e-3), "the purity is the played part's");
+        }
+
+        [Test]
+        public void TestSegmentLastsAsLongAsItsPattern([Values(32, 48, 64)] int beats)
+        {
+            // Easy 1/1 notes, a stream, easy notes again: the part is the stream, whatever its length (11, 16 and 21 s).
+            var objects = squareJumps(0, 32, beat).Concat(stream(32 * beat, beats * 4, 60)).Concat(squareJumps((32 + beats) * beat, 32, beat)).ToList();
+            var segment = finder.FindSegments(finder.Analyse(createBeatmap(objects)), Skillset.Streams, 1).Single();
+
+            Assert.That(segment.FirstObjectTime, Is.EqualTo(32 * beat).Within(1), segment.ToString());
+            Assert.That(segment.EndTime, Is.EqualTo((32 + beats) * beat).Within(beat), segment.ToString());
+        }
+
+        [Test]
+        public void TestAShortDipDoesNotCutASegment()
+        {
+            // Two streams of 6 bars with a bar of 1/1 between: one part. With 6 bars between, two.
+            List<HitObject> streams(int between)
+                => stream(0, 96, 60).Concat(squareJumps(24 * beat, between, beat)).Concat(stream((24 + between) * beat, 96, 60)).ToList();
+
+            var close = finder.FindSegments(finder.Analyse(createBeatmap(streams(4))), Skillset.Streams, 3);
+            Assert.That(close, Has.Count.EqualTo(1));
+            Assert.That(close[0].EndTime - close[0].FirstObjectTime, Is.EqualTo(52 * beat).Within(beat));
+
+            var apart = finder.FindSegments(finder.Analyse(createBeatmap(streams(24))), Skillset.Streams, 3);
+            Assert.That(apart, Has.Count.EqualTo(2));
+            Assert.That(apart.All(s => s.EndTime - s.FirstObjectTime < 26 * beat));
+        }
+
+        [Test]
+        public void TestSegmentsNeverRunThroughABreak()
+        {
+            // 10 s of jumps, a 4 s break, 10 s of jumps.
+            const double second_start = 10_000 + 4_000;
+            var profile = finder.Analyse(createBeatmap(squareJumps(0, 60).Concat(squareJumps(second_start, 60)).ToList()));
+
+            foreach (var skillset in new[] { Skillset.Jumps, Skillset.Reading, Skillset.LowAr })
+            {
+                foreach (var segment in finder.FindAllSegments(profile, skillset))
+                    Assert.That(segment.EndTime < second_start || segment.FirstObjectTime >= second_start - 1, segment.ToString());
+            }
+
+            Assert.That(finder.FindSegments(profile, Skillset.Jumps), Has.Count.EqualTo(2));
+        }
+
+        [Test]
+        public void TestSustainedDifficultyBeatsASpike()
+        {
+            // 16 s of jumps, and later one bar of screen-wide jumps among easy notes: the part is what is hard for long.
+            var objects = squareJumps(0, 97).ToList();
+            objects.AddRange(Enumerable.Range(0, 48).Select(i => circle(60 * beat + i * beat / 2, i >= 20 && i < 28 ? new Vector2(i % 2 * 500, i % 2 * 380) : new Vector2(200 + i % 2 * 80, 150))));
+
+            var segments = finder.FindSegments(finder.Analyse(createBeatmap(objects)), Skillset.Jumps, 1);
+            Assert.That(segments.Single().EndTime, Is.LessThan(50 * beat), segments[0].ToString());
+        }
+
+        [Test]
+        public void TestSegmentsOfOddTimings()
+        {
+            // Tempos from very slow to very fast, changing in the middle of bars and many times: segments are found, in bounds and apart.
+            foreach (double beatLength in new[] { 60_000 / 30.0, 60_000 / 60.0, beat, 60_000 / 400.0, 20 })
+            {
+                var beatmap = createBeatmap(squareJumps(0, 400), beatLength: beatLength);
+
+                for (int i = 1; i < 40; i++)
+                    beatmap.Beatmap.ControlPointInfo.Add(i * 777, new TimingControlPoint { BeatLength = beatLength * (i % 2 == 0 ? 1 : 1.1) });
+
+                var profile = finder.Analyse(beatmap);
+
+                foreach (var skillset in Enum.GetValues<Skillset>())
+                {
+                    foreach (var segment in finder.FindSegments(profile, skillset))
+                    {
+                        Assert.That(segment.EndTime - segment.FirstObjectTime, Is.InRange(5_000, 30_500), $"{beatLength} {segment}");
+                        Assert.That(segment.StartTime, Is.LessThanOrEqualTo(segment.FirstObjectTime));
+                    }
+                }
+            }
         }
 
         [Test]
@@ -1111,6 +1360,116 @@ namespace osu.Game.Rulesets.Osu.Tests.OsuSR
 
             Assert.That(found[Skillset.Jumps].Count(s => !s.Mixed), Is.EqualTo(3));
             Assert.That(found[Skillset.LowAr].Count(s => !s.Mixed), Is.EqualTo(3 + SkillsetCombinations.SCARCE_EXTRA_SEGMENTS));
+        }
+
+        /// <summary>14 s passages of jumps, streams, slow streams (alt), stacks, kicksliders and bursts, with a break after each, over and over.</summary>
+        private static TestWorkingBeatmap mapWithABitOfEverything(int rounds)
+        {
+            var objects = new List<HitObject>();
+            double time = 0;
+
+            void add(IEnumerable<HitObject> passage)
+            {
+                objects.AddRange(passage);
+                time += 18_000;
+            }
+
+            for (int round = 0; round < rounds; round++)
+            {
+                add(squareJumps(time, 84));
+                add(stream(time, 168, 30));
+                add(bigCircle(time, 110, beat * 3 / 8));
+                add(stackedNotes(time, 84));
+                add(Enumerable.Range(0, 42).Select(i => (HitObject)slider(time + i * beat, 60, 0, 2)));
+                add(Enumerable.Range(0, 14).SelectMany(i => stream(time + i * beat * 3, 5, 30)));
+            }
+
+            return createBeatmap(objects, approachRate: 8);
+        }
+
+        private static List<MapSegment> sectionsOf(IEnumerable<IReadOnlyList<MapSegment>> found)
+        {
+            var sections = new List<MapSegment>();
+
+            foreach (var segment in found.SelectMany(l => l))
+            {
+                if (!sections.Any(segment.IsSameSection))
+                    sections.Add(segment);
+            }
+
+            return sections;
+        }
+
+        [Test]
+        public void TestAMapIsNotCutIntoMoreThanFiveSections([Values(1, 3)] int rounds)
+        {
+            var beatmap = mapWithABitOfEverything(rounds);
+            var profile = finder.Analyse(beatmap);
+            var everything = Enum.GetValues<Skillset>();
+
+            // Without the limit there are many more.
+            Assert.That(sectionsOf(everything.Select(s => finder.FindAllSegments(profile, s))), Has.Count.GreaterThan(SkillsetCombinations.MAX_SECTIONS_PER_MAP));
+
+            var found = finder.FindRefinedSegments(beatmap, everything, 3);
+            Assert.That(sectionsOf(found.Values), Has.Count.EqualTo(SkillsetCombinations.MAX_SECTIONS_PER_MAP));
+
+            foreach (var (skillset, segments) in found)
+            {
+                Assert.That(segments.All(s => s.Skillset == skillset && s.StarRating != null));
+                Assert.That(segments.Where(s => !s.Mixed).All(s => s.Purity >= SkillsetCombinations.MinimumShare(skillset)));
+            }
+
+            // The same ones whatever is asked for, in whatever order: the index and a session may ask for some of the skillsets only.
+            foreach (var skillset in everything)
+            {
+                var alone = ((ISkillsetSegmentFinder)finder).FindSegments(beatmap, skillset, 3);
+                var some = finder.FindRefinedSegments(beatmap, new[] { skillset }, 3)[skillset];
+
+                Assert.That(alone.Select(s => s.ToString()), Is.EqualTo(finder.SelectSegments(profile)[skillset].Select(s => s.ToString())));
+                Assert.That(some.Select(s => s.ToString()), Is.EqualTo(found[skillset].Select(s => s.ToString())));
+            }
+        }
+
+        [Test]
+        public void TestARareSkillsetKeepsItsSectionAmongJumps()
+        {
+            // Six passages of jumps, much harder than the only one of alt.
+            var objects = new List<HitObject>();
+
+            for (int i = 0; i < 6; i++)
+                objects.AddRange(squareJumps(i * 18_000, 84));
+
+            objects.AddRange(bigCircle(6 * 18_000, 110, beat * 3 / 8));
+
+            var many = new SkillsetSegmentFinder();
+            var profile = many.Analyse(createBeatmap(objects));
+            var selected = many.SelectSegments(profile, 10);
+
+            Assert.That(many.FindSegments(profile, Skillset.Jumps, 10), Has.Count.EqualTo(6));
+            Assert.That(selected[Skillset.Alt].Count(s => !s.Mixed), Is.EqualTo(1));
+            Assert.That(selected[Skillset.Jumps].Count(s => !s.Mixed), Is.EqualTo(SkillsetCombinations.MAX_SECTIONS_PER_MAP - 1));
+            Assert.That(sectionsOf(selected.Values), Has.Count.EqualTo(SkillsetCombinations.MAX_SECTIONS_PER_MAP));
+        }
+
+        [Test]
+        public void TestASectionOfTwoSkillsetsCountsOnce()
+        {
+            // Six passages of wide streams: each is a section of streams and of spaced streams.
+            var objects = Enumerable.Range(0, 6).SelectMany(i => stream(i * 18_000, 168, 110)).ToList();
+            var selected = finder.SelectSegments(finder.Analyse(createBeatmap(objects)));
+
+            Assert.That(sectionsOf(selected.Values), Has.Count.EqualTo(SkillsetCombinations.MAX_SECTIONS_PER_MAP));
+
+            var streams = selected[Skillset.Streams].Where(s => !s.Mixed).ToList();
+            var spaced = selected[Skillset.SpacedStreams].Where(s => !s.Mixed).ToList();
+            Assert.That(streams.Count(s => spaced.Any(s.IsSameSection)), Is.GreaterThanOrEqualTo(3));
+            Assert.That(spaced.All(s => s.Skillset == Skillset.SpacedStreams));
+        }
+
+        [Test]
+        public void TestRarestFirstHasEverySkillset()
+        {
+            Assert.That(SkillsetCombinations.RAREST_FIRST, Is.EquivalentTo(Enum.GetValues<Skillset>()));
         }
 
         [Test]

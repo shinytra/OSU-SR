@@ -38,8 +38,7 @@ namespace osu.Game.OsuSR
 
         /// <summary>
         /// Starting values, relative to jumps (1, the scale of aim in lazer's star rating). They are estimates from the community's view of
-        /// lazer's 2025-2026 rating (osu-sr/coefficients-skillsets.md), not measurements; tune them from what feels wrong while playing
-        /// (the F7 reports show which parts were misjudged).
+        /// lazer's 2025-2026 rating (osu-sr/coefficients-skillsets.md), not measurements; tune them from what feels wrong while playing.
         /// </summary>
         public static readonly IReadOnlyDictionary<Skillset, double> DEFAULTS = new Dictionary<Skillset, double>
         {

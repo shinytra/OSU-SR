@@ -19,6 +19,8 @@ namespace osu.Game.OsuSR
         /// Returns up to <paramref name="maxSegments"/> non-overlapping regular segments, hardest first, followed by the long ones (streams only,
         /// see <see cref="MapSegment.Long"/>) and the mixed ones for the combo mode (see <see cref="MapSegment.Mixed"/>).
         /// The scarce skillsets get a few more regular segments than <paramref name="maxSegments"/> (see <see cref="SkillsetCombinations.SegmentsPerMap"/>), here and in the other finding methods.
+        /// A map has at most <see cref="SkillsetCombinations.MAX_SECTIONS_PER_MAP"/> different sections, all skillsets together: they are always chosen among those of every skillset,
+        /// so the result for a skillset is the same whichever others are asked for.
         /// </summary>
         IReadOnlyList<MapSegment> FindSegments(IWorkingBeatmap beatmap, Skillset skillset, int maxSegments, CancellationToken cancellationToken = default);
 
@@ -30,12 +32,7 @@ namespace osu.Game.OsuSR
                                                                               CancellationToken cancellationToken = default);
 
         /// <summary>
-        /// Extra minimum purity per skillset, on top of each skillset's default. Raised by "wrongly classified" reports.
-        /// </summary>
-        IReadOnlyDictionary<Skillset, double> PurityAdjustments { get; set; }
-
-        /// <summary>
-        /// Calculates the star rating of one segment alone, as if the rest of the map didn't exist.
+        /// Calculates the star rating of one segment, on the scale of whole maps (see <see cref="MapSegment.StarRating"/>). Analyses the whole map.
         /// </summary>
         double CalculateStarRating(IWorkingBeatmap beatmap, MapSegment segment, CancellationToken cancellationToken = default);
 
@@ -62,8 +59,14 @@ namespace osu.Game.OsuSR
         IReadOnlyDictionary<Skillset, IReadOnlyList<MapSegment>> FindRefinedSegments(IWorkingBeatmap beatmap, IReadOnlyCollection<Skillset> skillsets, int maxSegments,
                                                                                      CancellationToken cancellationToken = default);
 
-        /// <summary>Total time (seconds, all threads together) spent analysing maps and rating segments so far. For finding where indexing is slow.</summary>
-        (double Analysing, double Rating) TimeSpent { get; }
+        /// <summary>
+        /// Where the analysis of maps and the ratings of their sections are kept, or null to do them again every time.
+        /// What is in it is used without reading the map, so changes to how sections are chosen don't cost an analysis of the whole library.
+        /// </summary>
+        AnalysisCache? Cache { get; set; }
+
+        /// <summary>Total time (seconds, all threads together) spent reading maps, analysing them and rating segments so far. For finding where indexing is slow.</summary>
+        (double Loading, double Analysing, double Rating) TimeSpent { get; }
 
         /// <summary>
         /// Creates the mod that restricts gameplay to the given segment.

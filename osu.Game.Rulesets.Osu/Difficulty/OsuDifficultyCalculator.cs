@@ -129,6 +129,24 @@ namespace osu.Game.Rulesets.Osu.Difficulty
             return attributes;
         }
 
+        // OSU SR: the star rating as CreateDifficultyAttributes has it, without the rest (see StarRatingCalculator).
+        // Keep the same as there: StarRatingCalculatorTest compares them.
+        protected double CalculateStarRatingOnly(Skill[] skills)
+        {
+            double aimRating = calculateAimDifficultyRating(skills.OfType<Aim>().Single(a => a.IncludeSliders).DifficultyValue());
+            double speedRating = calculateDifficultyRating(skills.OfType<Speed>().Single().DifficultyValue());
+            double readingRating = calculateDifficultyRating(skills.OfType<Reading>().Single().DifficultyValue());
+            var flashlight = skills.OfType<Flashlight>().SingleOrDefault();
+
+            double baseAimPerformance = OsuPerformanceCalculator.DifficultyToPerformance(aimRating);
+            double baseSpeedPerformance = HarmonicSkill.DifficultyToPerformance(speedRating);
+            double baseReadingPerformance = HarmonicSkill.DifficultyToPerformance(readingRating);
+            double baseFlashlightPerformance = flashlight != null ? Flashlight.DifficultyToPerformance(calculateDifficultyRating(flashlight.DifficultyValue())) : 0.0;
+
+            return calculateStarRating(DiffUtils.Norm(OsuPerformanceCalculator.PERFORMANCE_NORM_EXPONENT, baseAimPerformance, baseSpeedPerformance,
+                SumCognitionDifficulty(baseReadingPerformance, baseFlashlightPerformance)));
+        }
+
         public static double SumCognitionDifficulty(double reading, double flashlight)
         {
             if (reading <= 0)

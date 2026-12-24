@@ -12,13 +12,15 @@ namespace osu.Game.OsuSR
 {
     /// <summary>
     /// Remembers the segments found in each map, kept between sessions, so a map is only analysed once
-    /// (until its content, the skillset's purity requirement or the detection itself changes).
+    /// (until its content, the detection itself changes).
     /// Analysing a map takes a while, which is what made finding the next part of a series slow.
     /// </summary>
     public class SegmentCache
     {
         /// <summary>Changes whenever the detection changes, which makes everything saved before it obsolete.</summary>
         /// <remarks>
+        /// OSU SR: for changes to how sections are chosen and labelled only: the maps are not analysed again for it, what that needs is kept in the <see cref="AnalysisCache"/>.
+        /// When it is the analysis or the ratings that change, one of its versions has to change as well.
         /// 6: new skillset list (no flow aim, high AR, stamina or mixed skillsets; bursts apart from alt), long and mixed segments, shares per skillset.
         /// 7: more segments per map for the scarce skillsets (see <see cref="SkillsetCombinations.SegmentsPerMap"/>).
         /// 8: tech, low AR and reading detected and rated again (whole-part star rating, looser triggers), skillsets' notes rated with the move into them.
@@ -26,8 +28,14 @@ namespace osu.Game.OsuSR
         /// 10: finger control only on varied rhythms (triplets, syncopation, rhythm changes among 3+ gaps), never on wide jumps or in bursts, more of its parts per map;
         /// alt without jumps (snaps and 3+ radii moves at alt speed are jumps and break alt runs, alt parts have at most a fifth of jumps);
         /// higher minimum purities, edges cut around the skillset's notes, purity of the played part.
+        /// 11: the purity adjustments are gone from the key (no more "wrongly classified" reports).
+        /// 12: star ratings on the scale of whole maps (a part is rated as if it went on, with warm strains); the purity of a long part is its share of streams.
+        /// 13: note labels that one note a bit off doesn't change; parts of 8 to 30 s from bar line to bar line, as long as their pattern lasts, by sustained difficulty;
+        /// mostly their skillset in difficulty too.
+        /// 14: more alt; at most <see cref="SkillsetCombinations.MAX_SECTIONS_PER_MAP"/> different sections per map, chosen among those of every skillset.
+        /// 15: alt sections from 6 s (SkillsetSegmentFinder.ALT_MINIMUM_LENGTH).
         /// </remarks>
-        public const int VERSION = 10;
+        public const int VERSION = 15;
 
         private const string directory = "osu-sr";
         private const string cache_file = "segment-cache.json";
@@ -101,13 +109,12 @@ namespace osu.Game.OsuSR
 
         /// <param name="mapHash">The hash of the map's file, which changes with its content.</param>
         /// <param name="skillset">The skillset the segments were found for.</param>
-        /// <param name="purityAdjustment">The extra purity requirement that was in force.</param>
         /// <param name="segments">What was remembered, if anything.</param>
-        public bool TryGet(string mapHash, Skillset skillset, double purityAdjustment, out IReadOnlyList<MapSegment> segments)
+        public bool TryGet(string mapHash, Skillset skillset, out IReadOnlyList<MapSegment> segments)
         {
             lock (state.SyncRoot)
             {
-                if (state.Entries.TryGetValue(key(mapHash, skillset, purityAdjustment), out var found))
+                if (state.Entries.TryGetValue(key(mapHash, skillset), out var found))
                 {
                     segments = found;
                     return true;
@@ -119,11 +126,11 @@ namespace osu.Game.OsuSR
         }
 
         /// <summary>Remembers the segments of a map for a skillset (none is a result too).</summary>
-        public void Set(string mapHash, Skillset skillset, double purityAdjustment, IEnumerable<MapSegment> segments)
+        public void Set(string mapHash, Skillset skillset, IEnumerable<MapSegment> segments)
         {
             lock (state.SyncRoot)
             {
-                state.Entries[key(mapHash, skillset, purityAdjustment)] = segments.ToArray();
+                state.Entries[key(mapHash, skillset)] = segments.ToArray();
                 state.Dirty = true;
             }
         }
@@ -156,7 +163,7 @@ namespace osu.Game.OsuSR
             }
         }
 
-        private string key(string mapHash, Skillset skillset, double purityAdjustment) => $"{VERSION}|{mapHash}|{(int)skillset}|{purityAdjustment:0.00}|{signature}";
+        private string key(string mapHash, Skillset skillset) => $"{VERSION}|{mapHash}|{(int)skillset}|{signature}";
 
         private void load()
         {

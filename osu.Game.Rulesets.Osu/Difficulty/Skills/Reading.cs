@@ -9,9 +9,9 @@ using osu.Game.Rulesets.Difficulty.Preprocessing;
 using osu.Game.Rulesets.Difficulty.Skills;
 using osu.Game.Rulesets.Difficulty.Utils;
 using osu.Game.Rulesets.Mods;
-using osu.Game.Rulesets.Osu.Difficulty.Evaluators;
 using osu.Game.Rulesets.Osu.Difficulty.Preprocessing;
 using osu.Game.Rulesets.Osu.Mods;
+using osu.Game.Rulesets.Osu.OsuSR;
 
 namespace osu.Game.Rulesets.Osu.Difficulty.Skills
 {
@@ -28,6 +28,13 @@ namespace osu.Game.Rulesets.Osu.Difficulty.Skills
         private double currentStrain;
 
         private double reducedNoteCount;
+
+        // OSU SR: how many notes count as memorised, for rating a part of a map as if it went on (SectionDifficultyCalculator).
+        protected virtual double ReducedNoteCount => reducedNoteCount;
+
+        // OSU SR: was a constant of ObjectDifficultyOf.
+        protected const double REDUCED_DIFFICULTY_DURATION = 60 * 1000;
+
         private double? reducedDuration;
 
         private double strainDecay(double ms) => DiffUtils.Pow(0.8, ms / 1000);
@@ -35,7 +42,6 @@ namespace osu.Game.Rulesets.Osu.Difficulty.Skills
         protected override double ObjectDifficultyOf(DifficultyHitObject current)
         {
             const double skill_multiplier = 2.5;
-            const double reduced_difficulty_duration = 60 * 1000;
 
             double decay = strainDecay(current.DeltaTime);
 
@@ -44,7 +50,7 @@ namespace osu.Game.Rulesets.Osu.Difficulty.Skills
 
             // This currently operates under the assumption that `ObjectDifficultyOf` is called once per object, and in order.
             // Under that assumption, we can trust that `current.StartTime` refers to the start time of the first object in the case that `reducedDuration` is yet to be set.
-            reducedDuration ??= current.StartTime + reduced_difficulty_duration;
+            reducedDuration ??= current.StartTime + REDUCED_DIFFICULTY_DURATION;
 
             // This relies on the same assumption, as calling in order means that we can safely increase the note count until we reach the first object after the reduced duration.
             if (current.StartTime <= reducedDuration)
@@ -55,7 +61,8 @@ namespace osu.Game.Rulesets.Osu.Difficulty.Skills
 
         private double calculateAdjustedDifficulty(DifficultyHitObject current)
         {
-            double difficulty = ReadingEvaluator.EvaluateDifficultyOf(current, hasHiddenMod);
+            // OSU SR: EvaluatedOnce, see Aim.
+            double difficulty = EvaluatedOnce.Reading(current, hasHiddenMod);
 
             if (Mods.Any(m => m is OsuModTouchDevice))
                 difficulty = DiffUtils.Pow(difficulty, 0.89);
@@ -83,9 +90,9 @@ namespace osu.Game.Rulesets.Osu.Difficulty.Skills
 
             const double reduced_difficulty_base_line = 0.0; // Assume the first seconds are completely memorised
 
-            for (int i = 0; i < Math.Min(difficulties.Count, reducedNoteCount); i++)
+            for (int i = 0; i < Math.Min(difficulties.Count, ReducedNoteCount); i++)
             {
-                double scale = Math.Log10(Interpolation.Lerp(1, 10, Math.Clamp(i / reducedNoteCount, 0, 1)));
+                double scale = Math.Log10(Interpolation.Lerp(1, 10, Math.Clamp(i / ReducedNoteCount, 0, 1)));
                 difficulties[i] *= Interpolation.Lerp(reduced_difficulty_base_line, 1.0, scale);
             }
 
