@@ -52,6 +52,67 @@ namespace osu.Game.Tests.NonVisual.OsuSR
             return (host, guest);
         }
 
+        /// <summary>Someone else than the other player may reach an open port: nothing they send may drop the session.</summary>
+        [Test]
+        public void TestGarbageFromTheNetworkIsIgnored()
+        {
+            var host = new VersusSession("Hôte");
+            host.SetLocalLibrary(new[] { "a" });
+            int port = freePort();
+            host.Host(port);
+
+            using var client = new TcpClient();
+            client.Connect(IPAddress.Loopback, port);
+            using var writer = new System.IO.StreamWriter(client.GetStream()) { AutoFlush = true, NewLine = "\n" };
+
+            string[] lines =
+            {
+                "not json at all",
+                "{}",
+                "[]",
+                "null",
+                "{\"Type\":\"round\"}",
+                "{\"Type\":\"final\"}",
+                "{\"Type\":\"score\",\"Score\":null}",
+                "{\"Type\":\"verdict\",\"Verdict\":{}}",
+                "{\"Type\":\"config\",\"Config\":{}}",
+                "{\"Type\":\"draft-ban\",\"Names\":[]}",
+                "{\"Type\":\"draft-ban\",\"Names\":[\"x\"]}",
+                "{\"Type\":\"library\",\"Hashes\":null}",
+                "{\"Type\":\"pong\",\"Stamp\":-9223372036854775808}",
+                "{\"Type\":\"go\"}",
+                "{\"Type\":\"ready\"}",
+                "{\"Type\":\"died\"}",
+                "{\"Type\":\"file-chunk\"}",
+                "{\"Type\":\"no-such-type\",\"Version\":99}",
+                "{\"Type\":123}",
+            };
+
+            foreach (string line in lines)
+                writer.WriteLine(line);
+
+            // The session is still there and still talks to a well-behaved player.
+            writer.WriteLine("{\"Type\":\"hello\",\"Version\":" + VersusSession.PROTOCOL_VERSION + ",\"Name\":\"Pirate\"}");
+            waitFor(() => host.OpponentName == "Pirate");
+            Assert.That(host.IsConnected, Is.True);
+        }
+
+        [Test]
+        public void TestIncompatibleVersionDisconnects()
+        {
+            var host = new VersusSession("Hôte");
+            int port = freePort();
+            host.Host(port);
+
+            using var client = new TcpClient();
+            client.Connect(IPAddress.Loopback, port);
+            using var writer = new System.IO.StreamWriter(client.GetStream()) { AutoFlush = true, NewLine = "\n" };
+            writer.WriteLine("{\"Type\":\"hello\",\"Version\":" + (VersusSession.PROTOCOL_VERSION + 1) + ",\"Name\":\"Vieux\"}");
+
+            waitFor(() => host.Status.Contains("incompatible"));
+            Assert.That(host.IsConnected, Is.False);
+        }
+
         [Test]
         public void TestLibrariesAreCompared()
         {

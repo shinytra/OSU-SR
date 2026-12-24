@@ -70,6 +70,9 @@ namespace osu.Game.OsuSR.Versus
         /// <summary>What is happening, in words, for the setup screen.</summary>
         public volatile string Status = string.Empty;
 
+        /// <summary>The opponent's version doesn't match: the connection was cut for it, and the status says so.</summary>
+        private volatile bool versionRefused;
+
         public volatile string? OpponentName;
 
         /// <summary>The relay server to fall back on when the PCs can't connect directly (see <see cref="VersusRelay"/>). Set before hosting or joining. Empty: no relay.</summary>
@@ -468,6 +471,7 @@ namespace osu.Game.OsuSR.Versus
             {
             }
 
+            versionRefused = false;
             created.Received += onReceived;
             created.Closed += onClosed;
             created.Start();
@@ -485,7 +489,11 @@ namespace osu.Game.OsuSR.Versus
                 return;
 
             OpponentName = null;
-            Status = "Connexion perdue.";
+
+            // The reason it was cut is more useful than the fact that it was.
+            if (!versionRefused)
+                Status = "Connexion perdue.";
+
             partsAvailable.Release();
             StateChanged?.Invoke();
         }
@@ -511,6 +519,7 @@ namespace osu.Game.OsuSR.Versus
                     if (message.Version != PROTOCOL_VERSION)
                     {
                         Status = $"Version incompatible (adversaire : {message.Version}, toi : {PROTOCOL_VERSION}).";
+                        versionRefused = true;
                         connection?.Dispose();
                         return;
                     }
