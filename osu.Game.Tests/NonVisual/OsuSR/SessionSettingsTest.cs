@@ -61,7 +61,9 @@ namespace osu.Game.Tests.NonVisual.OsuSR
             Assert.That(settings.Skillsets, Is.EqualTo(new SessionSettings().Skillsets));
             Assert.That(settings.Mods, Is.Empty);
             Assert.That(settings.MinimumStars, Is.EqualTo(5));
+        }
 
+        [Test]
         public void TestMinimumSharesOfOldFilesAreTheDefaults()
         {
             using var storage = new TemporaryNativeStorage("osu-sr-settings-old");
