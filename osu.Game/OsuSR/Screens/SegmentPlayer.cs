@@ -70,16 +70,19 @@ namespace osu.Game.OsuSR.Screens
             });
         }
 
+        // Keys reach a screen that isn't focused only if it asks for them.
+        public override bool HandleNonPositionalInput => true;
+
         protected override bool OnKeyDown(KeyDownEvent e)
         {
             if (!e.Repeat && this.IsCurrentScreen() && Result == null)
             {
                 switch (e.Key)
                 {
-                    case Key.F5:
+                    case Key.F4:
                         return request(SegmentExit.Retry);
 
-                    case Key.F6:
+                    case Key.F7:
                         return request(SegmentExit.Skip);
                 }
             }
@@ -119,10 +122,10 @@ namespace osu.Game.OsuSR.Screens
     {
         None,
 
-        /// <summary>F5: play this same section again.</summary>
+        /// <summary>F4: play this same section again.</summary>
         Retry,
 
-        /// <summary>F6: drop this section (not counted in the results) and go to the next.</summary>
+        /// <summary>F7: drop this section (not counted in the results) and go to the next.</summary>
         Skip,
     }
 

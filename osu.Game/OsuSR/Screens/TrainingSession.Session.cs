@@ -158,7 +158,7 @@ namespace osu.Game.OsuSR.Screens
 
         /// <param name="working">The map to play.</param>
         /// <param name="segment">The segment to play.</param>
-        /// <param name="isRetry">The same section again (F5): it doesn't count as a new part for the history.</param>
+        /// <param name="isRetry">The same section again (F4): it doesn't count as a new part for the history.</param>
         private void startSegment(WorkingBeatmap working, MapSegment segment, bool isRetry = false)
         {
             currentWorking = working;
@@ -185,7 +185,7 @@ namespace osu.Game.OsuSR.Screens
             var info = working.BeatmapInfo;
             statusText.Text = $"{segment.Skillset.GetDescription()}  ·  {info.Metadata.Artist} - {info.Metadata.Title} [{info.DifficultyName}] (passage {SkillsetWeights.SectionStars(segment):N2}★, map {info.StarRating:N2}★)"
                               + tagsText(segment.Skillset, info)
-                              + $"  ·  {formatTime(segment.FirstObjectTime)} – {formatTime(segment.EndTime)}  ·  F5 rejouer, F6 passer";
+                              + $"  ·  {formatTime(segment.FirstObjectTime)} – {formatTime(segment.EndTime)}  ·  F4 rejouer, F7 passer";
 
             // Fade the next map's music in from just before the segment, so the transition is continuous.
             double previewStart = Math.Max(0, segment.StartTime - COUNTDOWN_DURATION);
