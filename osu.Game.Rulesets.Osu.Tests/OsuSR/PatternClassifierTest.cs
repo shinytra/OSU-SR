@@ -98,8 +98,8 @@ namespace osu.Game.Rulesets.Osu.Tests.OsuSR
             Assert.That(moderate.Count(n => n.Pattern.HasFlag(NotePattern.Alt)), Is.GreaterThan(moderate.Length * 0.95));
             Assert.That(moderate.Any(n => n.Pattern.HasFlag(NotePattern.Jump)), Is.False);
 
-            // With a wide snap (5 radii) instead, that is a jump, and the runs between are too short.
-            var wide = classify(times(beat / 2, 48).Select((t, i) => (t, backAndForth(i, 4, 1.2f, 5f))), beat);
+            // With a very wide snap (8 radii) instead, that is a jump, and the runs between are too short.
+            var wide = classify(times(beat / 2, 48).Select((t, i) => (t, backAndForth(i, 4, 1.2f, 8f))), beat);
             Assert.That(wide.Any(n => n.Pattern.HasFlag(NotePattern.Alt)), Is.False);
             Assert.That(wide.Count(n => n.Pattern.HasFlag(NotePattern.Jump)), Is.GreaterThanOrEqualTo(8));
         }
@@ -118,9 +118,11 @@ namespace osu.Game.Rulesets.Osu.Tests.OsuSR
         }
 
         [TestCase(0.25, 2.8f, true, TestName = "1/4 zigzags of 2.8 radii at alt speed are a slow stream")]
-        [TestCase(0.25, 3.5f, false, TestName = "1/4 zigzags of 3.5 radii at alt speed are jumps")]
+        [TestCase(0.25, 3.5f, true, TestName = "1/4 zigzags of 3.5 radii at alt speed are wide alt")]
+        [TestCase(0.25, 6f, false, TestName = "1/4 zigzags of 6 radii at alt speed are jumps")]
         [TestCase(0.5, 2.3f, true, TestName = "1/2 zigzags of 2.3 radii at alt speed are alt")]
-        [TestCase(0.5, 2.7f, false, TestName = "1/2 zigzags of 2.7 radii at alt speed are jumps")]
+        [TestCase(0.5, 2.7f, true, TestName = "1/2 zigzags of 2.7 radii at alt speed are alt")]
+        [TestCase(0.5, 6f, false, TestName = "1/2 zigzags of 6 radii at alt speed are jumps")]
         public void TestSpacingDecidesBetweenAltAndSnaps(double snap, float distance, bool alt)
         {
             const double gap = 120;
@@ -182,7 +184,7 @@ namespace osu.Game.Rulesets.Osu.Tests.OsuSR
 
         [TestCase(90, 0.25, 4f, true, TestName = "1/4 snaps of 4 radii at 90 BPM (1/2 at 180) are jumps")]
         [TestCase(90, 0.25, 2.2f, false, TestName = "1/4 moves of 2.2 radii at 90 BPM are too slow to be jumps whatever their snap")]
-        [TestCase(120, 0.25, 4f, true, TestName = "1/4 snaps of 4 radii at 120 BPM (1/2 at 240) are jumps")]
+        [TestCase(120, 0.25, 6f, true, TestName = "1/4 snaps of 6 radii at 120 BPM (1/2 at 240) are jumps")]
         [TestCase(120, 1.0 / 3, 4f, false, TestName = "1/3 snaps of 4 radii at 120 BPM are triplets, not jumps")]
         [TestCase(180, 0.5, 2.2f, true, TestName = "1/2 snaps of 2.2 radii at 180 BPM are jumps")]
         [TestCase(180, 1, 2.2f, true, TestName = "1/1 moves of 2.2 radii at 180 BPM are jumps")]

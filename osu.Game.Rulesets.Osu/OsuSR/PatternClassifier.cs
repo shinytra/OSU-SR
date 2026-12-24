@@ -23,7 +23,7 @@ namespace osu.Game.Rulesets.Osu.OsuSR
 
         /// <summary>
         /// A 1/2 to 1/1 move of 2+ radii, slower than stream speed (it may land on the first note of a burst): a snap (angle under <see cref="PatternClassifier.FLOW_ANGLE"/>) at any speed,
-        /// a move of <see cref="PatternClassifier.ALT_MAX_DISTANCE"/>+ radii at any speed, or any angle when slow enough to be single-tapped.
+        /// a move of <see cref="PatternClassifier.ALT_JUMP_DISTANCE"/>+ radii at any speed, or any angle when slow enough to be single-tapped.
         /// A moderate flowing move in an alt run is <see cref="Alt"/> instead (never both).
         /// The cursor speed corrects the rhythm where a map's tempo misleads it: a crawling 1/1 (under <see cref="PatternClassifier.JUMP_MIN_SPEED"/>) is no jump,
         /// a fast move (<see cref="PatternClassifier.JUMP_FAST_SPEED"/>+) is one on any straight snap.
@@ -137,14 +137,13 @@ namespace osu.Game.Rulesets.Osu.OsuSR
         public const double ALT_MAX_DISTANCE = 3;
 
         /// <summary>
-        /// A 1/2 to 1/1 snap (angle under <see cref="FLOW_ANGLE"/>) at alt speed this long (radii) or longer is a jump, not alt. On a 1/4, it takes <see cref="ALT_MAX_DISTANCE"/>.
+        /// A move at alt speed this long (radii) or longer is a jump, not alt: only the very wide ones. Shorter ones, even wide ones, are alt (tapped alternating, aimed).
         /// </summary>
         /// <remarks>
-        /// OSU SR: was <see cref="JUMP_MIN_DISTANCE"/> for all of them. Notes at 2 radii touch each other: at alt speed, zigzagging between them is a slow stream, tapping, not aim.
-        /// As a 1/4 (a stream of a 100 to 142 BPM map) they were alt until any 1/4 could be a jump from its speed (<see cref="JUMP_FAST_SPEED"/>), and one of them
-        /// cut the run around it: most of the alt that went missing. Snaps of 3 radii and more, half a circle apart, are jumps on any straight snap.
+        /// OSU SR: was 2.5 radii for a snap and 3 for the others, which took the wide alt of jump maps (Altar, ESSE CARA!, Queen, Aim Slop Jump Pack) for jumps.
+        /// The player's rule: only very large gaps are jumps at that speed, else it is alt. Measured on 400 maps: see the pull request.
         /// </remarks>
-        public const double ALT_SNAP_DISTANCE = 2.5;
+        public const double ALT_JUMP_DISTANCE = 5;
 
         /// <summary>Jumps are between 1/2 and 1/1 (a bit of tolerance on each side).</summary>
         public const double JUMP_MIN_BEAT_FRACTION = 0.40;
@@ -161,7 +160,7 @@ namespace osu.Game.Rulesets.Osu.OsuSR
         public const double JUMP_MIN_SPEED = 6;
 
         /// <summary>
-        /// From this cursor speed (radii per second, as played), a move of jump distance is a jump whatever its (straight) snap: 3 radii (<see cref="ALT_MAX_DISTANCE"/>) in a 1/2 at 180 BPM.
+        /// From this cursor speed (radii per second, as played), a move of jump distance is a jump whatever its (straight) snap: 3 radii in a 1/2 at 180 BPM.
         /// </summary>
         /// <remarks>
         /// OSU SR: maps timed at half their tempo have their jumps on 1/4 (167 ms at 90 BPM), and 1/2 jumps at 240 BPM are 1/4 at 120: they were nothing, or alt.
@@ -540,11 +539,11 @@ namespace osu.Game.Rulesets.Osu.OsuSR
 
             double spacedShare(int from, int to) => (double)Enumerable.Range(from, to - from + 1).Count(k => distance[k] >= JUMP_MIN_DISTANCE) / (to - from + 1);
 
-            // A move at alt speed that aim decides: a wide snap (under FLOW_ANGLE, see ALT_SNAP_DISTANCE), or any move of ALT_MAX_DISTANCE or more at jump rhythm.
+            // A move at alt speed that aim decides: a very wide move (ALT_JUMP_DISTANCE radii).
             // (Flowing 1/4 at that speed is a slow stream, however wide: that is alt.)
             bool altSpeedJump(int k) => jumpMove(k) && within(pace[k], ALT_MAX_DELTA) && angle[k] != null && (jumpRhythm(k)
-                ? distance[k] >= (angle[k] < FLOW_ANGLE ? ALT_SNAP_DISTANCE : ALT_MAX_DISTANCE)
-                : angle[k] < FLOW_ANGLE && distance[k] >= ALT_MAX_DISTANCE);
+                ? distance[k] >= ALT_JUMP_DISTANCE
+                : angle[k] < FLOW_ANGLE && distance[k] >= ALT_JUMP_DISTANCE);
 
             // A move that aim decides: jump spacing at jump rhythm (snap or flow, at any speed slower than streams).
             bool wideMove(int k) => active[k] && !streamStep[k] && distance[k] >= JUMP_MIN_DISTANCE && jumpRhythm(k);
