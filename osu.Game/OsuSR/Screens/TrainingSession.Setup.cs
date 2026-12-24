@@ -298,7 +298,7 @@ namespace osu.Game.OsuSR.Screens
                                                     },
                                                     new SettingsCheckbox
                                                     {
-                                                        LabelText = "Difficulté adaptative (selon ta précision)",
+                                                        LabelText = "Difficulté adaptative (selon ta précision, en série et passage par passage)",
                                                         Current = AdaptiveDifficulty,
                                                         Alpha = versusScreen ? 0 : 1, // both players play the same parts
                                                     },
