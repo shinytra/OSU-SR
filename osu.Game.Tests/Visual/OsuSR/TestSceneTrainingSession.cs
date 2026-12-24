@@ -255,6 +255,5 @@ namespace osu.Game.Tests.Visual.OsuSR
             AddAssert("still at session", () => session.IsCurrentScreen());
             AddAssert("no player", () => Game.ScreenStack.CurrentScreen, () => Is.Not.InstanceOf<SegmentPlayer>());
         }
-
     }
 }
