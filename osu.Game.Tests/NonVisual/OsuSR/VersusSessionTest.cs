@@ -63,7 +63,9 @@ namespace osu.Game.Tests.NonVisual.OsuSR
 
             using var client = new TcpClient();
             client.Connect(IPAddress.Loopback, port);
-            using var writer = new System.IO.StreamWriter(client.GetStream()) { AutoFlush = true, NewLine = "\n" };
+            using var writer = new System.IO.StreamWriter(client.GetStream());
+            writer.AutoFlush = true;
+            writer.NewLine = "\n";
 
             string[] lines =
             {
@@ -106,7 +108,9 @@ namespace osu.Game.Tests.NonVisual.OsuSR
 
             using var client = new TcpClient();
             client.Connect(IPAddress.Loopback, port);
-            using var writer = new System.IO.StreamWriter(client.GetStream()) { AutoFlush = true, NewLine = "\n" };
+            using var writer = new System.IO.StreamWriter(client.GetStream());
+            writer.AutoFlush = true;
+            writer.NewLine = "\n";
             writer.WriteLine("{\"Type\":\"hello\",\"Version\":" + (VersusSession.PROTOCOL_VERSION + 1) + ",\"Name\":\"Vieux\"}");
 
             waitFor(() => host.Status.Contains("incompatible"));
