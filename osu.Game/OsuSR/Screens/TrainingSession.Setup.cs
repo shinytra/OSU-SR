@@ -39,7 +39,7 @@ namespace osu.Game.OsuSR.Screens
             var weights = SkillsetWeights.Load(storage);
             finder.Weights = weights;
             weightsSignature = weights.Signature;
-            baseCache = new SegmentCache(storage);
+            baseCache = new SegmentCache(storage, shareWithinRun: true);
             finder.Cache = new AnalysisCache(storage);
             // The setup of the last session (skillsets, range, mods, series options) is restored, and kept whenever something changes.
             settings = SessionSettings.Load(storage, versusScreen ? SessionSettings.VERSUS_FILE : SessionSettings.DEFAULT_FILE);
