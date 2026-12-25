@@ -56,6 +56,7 @@ namespace osu.Game.OsuSR.Screens
             AdaptiveDifficulty.Value = settings.AdaptiveDifficulty;
             WarmUpParts.Value = settings.WarmUp;
             TargetWeakSpots.Value = settings.TargetWeakSpots;
+            RetryBelowAccuracy.Value = settings.RetryBelowAccuracy;
             SeriesLength.Value = settings.SeriesLength;
             MixMode.Value = settings.MixMode;
             LongStreams.Value = settings.LongStreams;
@@ -316,6 +317,13 @@ namespace osu.Game.OsuSR.Screens
                                                         Current = TargetWeakSpots,
                                                         Alpha = versusScreen ? 0 : 1,
                                                     },
+                                                    new SettingsSlider<double>
+                                                    {
+                                                        LabelText = "Rejouer un passage sous cette précision, en % (0 = jamais, 2 fois au plus, passage par passage)",
+                                                        Current = RetryBelowAccuracy,
+                                                        KeyboardStep = 1,
+                                                        Alpha = versusScreen ? 0 : 1,
+                                                    },
                                                 },
                                             },
                                             versusHeader = section("Versus P2P (WIP)", "deux joueurs, même série, scores en direct", colours),
@@ -523,6 +531,8 @@ namespace osu.Game.OsuSR.Screens
             MixMode.BindValueChanged(_ => refreshMapCounts());
             IncludeUnknownStatus.BindValueChanged(_ => refreshMapCounts());
 
+            RetryBelowAccuracy.BindValueChanged(_ => saveSettings());
+
             foreach (var share in SkillsetMinimumShares.Values.Prepend(MinimumSkillsetShare))
             {
                 share.BindValueChanged(_ => refreshMapCounts());
@@ -705,6 +715,7 @@ namespace osu.Game.OsuSR.Screens
             settings.AdaptiveDifficulty = AdaptiveDifficulty.Value;
             settings.WarmUp = WarmUpParts.Value;
             settings.TargetWeakSpots = TargetWeakSpots.Value;
+            settings.RetryBelowAccuracy = RetryBelowAccuracy.Value;
             settings.SeriesLength = SeriesLength.Value;
             settings.MixMode = MixMode.Value;
             settings.LongStreams = LongStreams.Value;

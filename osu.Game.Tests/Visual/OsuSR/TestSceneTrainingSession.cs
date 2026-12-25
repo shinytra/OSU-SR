@@ -545,6 +545,37 @@ namespace osu.Game.Tests.Visual.OsuSR
         }
 
         [Test]
+        public void TestPartPlayedBelowTheAccuracyIsPlayedAgain()
+        {
+            AddStep("import beatmap", () => BeatmapImportHelper.LoadQuickOszIntoOsu(Game).WaitSafely());
+            AddStep("mark maps ranked", markRanked);
+
+            AddStep("enter jumps session", () => Game.ScreenStack.Push(session = new TrainingSession(new[] { Skillset.Jumps }, finder)));
+            AddUntilStep("wait for session", () => session.IsCurrentScreen());
+            AddStep("play again under 100%, any star rating", () =>
+            {
+                session.RetryBelowAccuracy.Value = 100;
+                session.MinimumStars.Value = 0;
+                session.MaximumStars.Value = 12;
+            });
+            AddStep("start", () => session.StartSession());
+
+            SegmentPlayer first = null!;
+            MapSegment firstSegment = null!;
+
+            AddUntilStep("first part is played", () => (first = (Game.ScreenStack.CurrentScreen as SegmentPlayer)!) != null);
+            AddStep("remember its section", () => firstSegment = first.Segment);
+
+            // Nothing is hit here: the part is far from 100%, so the same section comes back.
+            AddUntilStep("the first part is recorded", () => session.Results.Count >= 1);
+            AddUntilStep("the same section is played again", () => Game.ScreenStack.CurrentScreen is SegmentPlayer again && again != first && again.Segment == firstSegment);
+
+            AddStep("quit", () => Game.ScreenStack.CurrentScreen.Exit());
+            AddUntilStep("back at session setup", () => session.IsCurrentScreen());
+            AddStep("exit session", () => session.Exit());
+        }
+
+        [Test]
         public void TestSeriesMusicFollowsAudioOffset()
         {
             AddStep("import beatmap", () => BeatmapImportHelper.LoadQuickOszIntoOsu(Game).WaitSafely());

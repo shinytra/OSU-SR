@@ -209,7 +209,10 @@ namespace osu.Game.OsuSR.Screens
             currentBpm = working.BeatmapInfo.BPM;
 
             if (!isRetry)
+            {
                 startedSkillsets.Add(segment.Skillset);
+                retriesOfThisSection = 0;
+            }
 
             if (!isRetry && segment.BeatmapID is Guid played)
                 playHistory.Add(played, segment);

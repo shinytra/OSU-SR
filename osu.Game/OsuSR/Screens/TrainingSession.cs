@@ -146,6 +146,11 @@ namespace osu.Game.OsuSR.Screens
         /// <summary>With several skillsets, the ones the player did worst at in the past sessions come up more often (see <see cref="OsuSR.WeakSpots"/>).</summary>
         public readonly BindableBool TargetWeakSpots = new BindableBool();
 
+        /// <summary>A part played under this accuracy (%) is played again, at most <see cref="RetryPolicy.MAXIMUM_RETRIES"/> times (0 = never).</summary>
+        public readonly BindableDouble RetryBelowAccuracy = new BindableDouble { MinValue = 0, MaxValue = 100, Precision = 1 };
+
+        private int retriesOfThisSection;
+
         /// <summary>How many segments a series lasts (unless it is infinite).</summary>
         public readonly BindableInt SeriesLength = new BindableInt(5) { MinValue = 1, MaxValue = 30 };
 
@@ -379,6 +384,14 @@ namespace osu.Game.OsuSR.Screens
             if (timeIsUp)
             {
                 stopSession("Temps écoulé : session terminée.");
+                return;
+            }
+
+            // Play it again until it is clean (off by default): the same section, a couple of times at most.
+            if (currentWorking != null && currentSegment != null && RetryPolicy.ShouldRetry(player.Result.Accuracy, RetryBelowAccuracy.Value, retriesOfThisSection))
+            {
+                retriesOfThisSection++;
+                startSegment(currentWorking, currentSegment, true);
                 return;
             }
 

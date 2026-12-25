@@ -91,6 +91,7 @@ namespace osu.Game.OsuSR.Screens
             AdaptiveDifficulty.Value = profile.AdaptiveDifficulty;
             WarmUpParts.Value = profile.WarmUp;
             TargetWeakSpots.Value = profile.TargetWeakSpots;
+            RetryBelowAccuracy.Value = profile.RetryBelowAccuracy;
             SeriesLength.Value = profile.SeriesLength;
             MixMode.Value = profile.MixMode;
             LongStreams.Value = profile.LongStreams;

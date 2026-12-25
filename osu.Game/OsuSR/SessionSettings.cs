@@ -50,6 +50,7 @@ namespace osu.Game.OsuSR
         public bool AdaptiveDifficulty { get; set; }
         public bool WarmUp { get; set; }
         public bool TargetWeakSpots { get; set; }
+        public double RetryBelowAccuracy { get; set; }
         public int SeriesLength { get; set; } = 5;
 
         /// <summary>WIP: the versus (P2P) section of the setup. Off by default.</summary>
