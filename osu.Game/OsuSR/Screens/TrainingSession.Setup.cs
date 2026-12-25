@@ -55,6 +55,7 @@ namespace osu.Game.OsuSR.Screens
             IncludeUnknownStatus.Value = settings.IncludeUnknownStatus;
             AdaptiveDifficulty.Value = settings.AdaptiveDifficulty;
             WarmUpParts.Value = settings.WarmUp;
+            TargetWeakSpots.Value = settings.TargetWeakSpots;
             SeriesLength.Value = settings.SeriesLength;
             MixMode.Value = settings.MixMode;
             LongStreams.Value = settings.LongStreams;
@@ -309,6 +310,12 @@ namespace osu.Game.OsuSR.Screens
                                                         Current = WarmUpParts,
                                                         Alpha = versusScreen ? 0 : 1,
                                                     },
+                                                    new SettingsCheckbox
+                                                    {
+                                                        LabelText = "Cibler le point faible (avec plusieurs skillsets : ceux où ta précision est la plus basse reviennent plus souvent)",
+                                                        Current = TargetWeakSpots,
+                                                        Alpha = versusScreen ? 0 : 1,
+                                                    },
                                                 },
                                             },
                                             versusHeader = section("Versus P2P (WIP)", "deux joueurs, même série, scores en direct", colours),
@@ -530,7 +537,7 @@ namespace osu.Game.OsuSR.Screens
             MaximumDuration.BindValueChanged(_ => saveSettings());
             SessionMinutes.BindValueChanged(_ => saveSettings());
 
-            foreach (var option in new[] { PreferTaggedMaps, MatchBpm, SeriesMode, InfiniteMode, IncludeUnknownStatus, AdaptiveDifficulty, WarmUpParts, LongStreams, VersusEnabled, VersusSendMissingMaps, VersusDraft })
+            foreach (var option in new[] { PreferTaggedMaps, MatchBpm, SeriesMode, InfiniteMode, IncludeUnknownStatus, AdaptiveDifficulty, WarmUpParts, TargetWeakSpots, LongStreams, VersusEnabled, VersusSendMissingMaps, VersusDraft })
                 option.BindValueChanged(_ => saveSettings());
 
             VersusModeSetting.BindValueChanged(v =>
@@ -697,6 +704,7 @@ namespace osu.Game.OsuSR.Screens
             settings.IncludeUnknownStatus = IncludeUnknownStatus.Value;
             settings.AdaptiveDifficulty = AdaptiveDifficulty.Value;
             settings.WarmUp = WarmUpParts.Value;
+            settings.TargetWeakSpots = TargetWeakSpots.Value;
             settings.SeriesLength = SeriesLength.Value;
             settings.MixMode = MixMode.Value;
             settings.LongStreams = LongStreams.Value;

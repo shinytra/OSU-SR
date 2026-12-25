@@ -143,6 +143,9 @@ namespace osu.Game.OsuSR.Screens
         /// <summary>The first parts (passage par passage) are easier than the chosen range, see <see cref="OsuSR.WarmUp"/>.</summary>
         public readonly BindableBool WarmUpParts = new BindableBool();
 
+        /// <summary>With several skillsets, the ones the player did worst at in the past sessions come up more often (see <see cref="OsuSR.WeakSpots"/>).</summary>
+        public readonly BindableBool TargetWeakSpots = new BindableBool();
+
         /// <summary>How many segments a series lasts (unless it is infinite).</summary>
         public readonly BindableInt SeriesLength = new BindableInt(5) { MinValue = 1, MaxValue = 30 };
 

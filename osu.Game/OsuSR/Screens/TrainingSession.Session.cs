@@ -142,6 +142,13 @@ namespace osu.Game.OsuSR.Screens
             bool preferTagged = PreferTaggedMaps.Value;
             double? previousBpm = MatchBpm.Value ? currentBpm : null;
             var recent = startedSkillsets.ToArray();
+
+            // Train the weak spot: the order the skillsets are looked at is the one of their weakness (the pool takes the first of "recent" as the least recently played).
+            if (TargetWeakSpots.Value && skillsets.Length > 1 && !versusPlaying && !SeriesMode.Value)
+            {
+                var sessionHistory = SessionHistory.Load(storage);
+                recent = WeakSpots.Order(skillsets, recent, s => sessionHistory.LastOf(s)?.Accuracy);
+            }
             var history = playHistory.Snapshot();
             var wantedDuration = duration;
             var request = currentRequest;

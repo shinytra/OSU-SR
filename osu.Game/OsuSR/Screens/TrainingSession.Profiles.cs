@@ -90,6 +90,7 @@ namespace osu.Game.OsuSR.Screens
             IncludeUnknownStatus.Value = profile.IncludeUnknownStatus;
             AdaptiveDifficulty.Value = profile.AdaptiveDifficulty;
             WarmUpParts.Value = profile.WarmUp;
+            TargetWeakSpots.Value = profile.TargetWeakSpots;
             SeriesLength.Value = profile.SeriesLength;
             MixMode.Value = profile.MixMode;
             LongStreams.Value = profile.LongStreams;
